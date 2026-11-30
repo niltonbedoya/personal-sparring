@@ -1,12 +1,15 @@
 """FastAPI application factory.
 
 Webhooks answer 200 immediately and process the turn in a background task; the reply is
-delivered through the outbound notifier (n8n -> Telegram).
+delivered through the outbound notifier (n8n -> Telegram). When `ENABLE_SCHEDULER` is true,
+the lifespan runs the reminder poll and the weekly digest (APScheduler, single worker).
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,6 +29,7 @@ from personal_sparring.llm.factory import build_llm
 from personal_sparring.notifier import DeliveryError, N8nNotifier, Notifier, OutboundMessage
 from personal_sparring.observability.logging import configure_logging, log_event
 from personal_sparring.persistence.db import init_db, make_engine
+from personal_sparring.scheduler.jobs import build_scheduler
 from personal_sparring.service import ConversationService
 
 logger = logging.getLogger("personal_sparring.api")
@@ -81,8 +85,32 @@ def create_app(
     )
     container = Container(settings, engine, llm, notifier, runner, service)
 
-    app = FastAPI(title="personal-sparring", docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        scheduler = None
+        if settings.enable_scheduler:
+            scheduler = build_scheduler(
+                session_factory=lambda: Session(engine), notifier=notifier, settings=settings
+            )
+            scheduler.start()
+            log_event(logger, "scheduler.started", jobs=[job.id for job in scheduler.get_jobs()])
+        app.state.scheduler = scheduler
+        try:
+            yield
+        finally:
+            if scheduler is not None:
+                scheduler.shutdown(wait=True)
+                log_event(logger, "scheduler.stopped")
+
+    app = FastAPI(
+        title="personal-sparring",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=lifespan,
+    )
     app.state.container = container
+    app.state.scheduler = None
     app.add_middleware(WebhookSecretMiddleware, secret=settings.webhook_secret.get_secret_value())
 
     @app.exception_handler(RequestValidationError)

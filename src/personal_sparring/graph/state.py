@@ -8,11 +8,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, TypedDict
 
 from sqlmodel import Session
 
 from personal_sparring.config import Settings
+from personal_sparring.domain.clock import utcnow
 from personal_sparring.llm.base import LLMClient
 
 
@@ -43,6 +45,7 @@ class GraphDeps:
     llm: LLMClient
     session_factory: Callable[[], Session]
     settings: Settings
+    clock: Callable[[], datetime] = utcnow  # injectable "now" (aware UTC)
 
 
 FIXED_REPLY_SUFFIX = "/static"

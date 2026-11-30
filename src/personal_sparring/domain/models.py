@@ -144,6 +144,19 @@ class Reminder(SQLModel, table=True):
     sent_at: datetime | None = None
 
 
+class DigestRun(SQLModel, table=True):
+    """A weekly digest delivered to a user (D8): one row per user and ISO week, written
+    only after successful delivery, so a week is never sent twice."""
+
+    __tablename__ = "digest_runs"
+    __table_args__ = (UniqueConstraint("user_id", "period_key"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: str = Field(foreign_key="users.id", index=True)
+    period_key: str  # ISO week in the user's timezone, e.g. "2026-W53"
+    sent_at: datetime = Field(default_factory=utcnow)
+
+
 class ConversationLog(SQLModel, table=True):
     __tablename__ = "conversation_logs"
 

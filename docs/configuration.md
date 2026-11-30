@@ -22,9 +22,9 @@ Secrets have no defaults: the app refuses to start without them.
 | `N8N_OUTBOUND_SECRET` | for delivery | — | Secret sent as `X-Webhook-Secret` to n8n. |
 | `OUTBOUND_TIMEOUT_SECONDS` | no | `30` | Timeout for outbound calls (keep above n8n's Telegram timeout). |
 | `TIMEZONE` | no | `Europe/Madrid` | IANA timezone for reminders and the weekly digest. |
-| `WEEKLY_DIGEST_CRON` | no | `0 19 * * sun` | Crontab (minute hour day month weekday) in `TIMEZONE`. |
-| `REMINDER_POLL_SECONDS` | no | `30` | How often due reminders are checked (>= 5). |
-| `ENABLE_SCHEDULER` | no | `true` | Disable to run without background jobs. |
+| `WEEKLY_DIGEST_CRON` | no | `0 19 * * sun` | Crontab (minute hour day month weekday) in `TIMEZONE` for the weekly digest. Validated at startup; the weekday must use names (`mon`..`sun`, e.g. `mon-fri`) because APScheduler reads `0` as Monday, not Sunday. A digest missed while the app was down is sent at startup if the cron time is less than 6 hours old. |
+| `REMINDER_POLL_SECONDS` | no | `30` | How often due reminders are checked (>= 5). The first check runs at startup (catch-up after downtime). |
+| `ENABLE_SCHEDULER` | no | `true` | Runs the reminder poll and the weekly digest in the app process (single uvicorn worker). Disable to run without background jobs. |
 | `LOG_LEVEL` | no | `INFO` | Log level for structured JSON logs. |
 
 ## Minimal `.env`

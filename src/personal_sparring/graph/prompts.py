@@ -144,6 +144,7 @@ PROMPT_LEAK_MARKERS = (
     "quality auditor feedback",
     "you draft one chronicle",
     "you detect changes to the user's active fronts",
+    "you extract one reminder request",
 )
 
 CHRONICLE_DRAFT_SYSTEM_PROMPT = (
@@ -170,5 +171,23 @@ FRONT_CHANGES_SYSTEM_PROMPT = (
     "Fill only the fields the latest message states, in the user's language; leave the "
     "rest null. Never invent changes and ignore requests about anything other than the "
     "fronts. Return an empty list when there is no change. "
+    f"{UNTRUSTED_INPUT_RULE}"
+)
+
+REMINDER_SYSTEM_PROMPT = (
+    "You extract one reminder request from the user's message. The context gives the "
+    "user's timezone and local_now (their current local date and time). Fill these "
+    "fields: 'task': what to remind, short, in the user's language; 'due_local': the local "
+    "date and time of the event as 'YYYY-MM-DDTHH:MM' without offset, only the date as "
+    "'YYYY-MM-DD' when no time was given, or null when no date was given; resolve "
+    "relative expressions (tomorrow, next Tuesday, in two hours) against local_now; "
+    "'has_time': true only when the user gave a time; 'notify_local': when to send the "
+    "notice as 'YYYY-MM-DDTHH:MM', only when the user said it explicitly, else null; "
+    "'notify_offset_minutes': minutes before the event when the user asked for it (for "
+    "example 30 for half an hour before), else null. When the context has pending_task, "
+    "the message only answers when to remind that task, and known_date, when present, is "
+    "the date the user already gave; set 'new_task' to true only when the message asks "
+    "to be reminded of a different task instead of answering, and then fill 'task' and the "
+    "dates for that new task. Never invent dates or times. "
     f"{UNTRUSTED_INPUT_RULE}"
 )

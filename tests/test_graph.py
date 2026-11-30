@@ -25,7 +25,7 @@ from personal_sparring.graph.replies import (
     NO_FRONTS_REPLY,
     NO_PROFILE_CHANGES_REPLY,
     NO_PROFILE_REPLY,
-    REMINDERS_SOON_REPLY,
+    REMINDERS_EMPTY_REPLY,
     SKIP_ONBOARDING_REPLY,
     WELCOME_REPLY,
 )
@@ -38,6 +38,7 @@ from tests.graph_support import (
     intent,
     node_events,
     profile_update,
+    reminder_extraction,
 )
 from tests.graph_support import prompt as prompt_of
 
@@ -83,7 +84,8 @@ def test_help_lists_every_command(make, command):
     h = make()
     out = h.turn(h.user(), command)
     assert out.reply == HELP_REPLY
-    for listed in ("/bitacora", "/recordatorios", "/perfil", "/frentes", "/ayuda", "/saltar"):
+    listed_commands = ("/bitacora", "/recordatorios", "/cancelar", "/perfil", "/frentes")
+    for listed in (*listed_commands, "/ayuda", "/saltar"):
         assert listed in HELP_REPLY
     assert h.llm.calls == []
 
@@ -169,25 +171,26 @@ def test_chronicle_routes_reach_memoria_deterministically(
     assert _visited(graph_logs) == ["orquestador", "memoria"]
 
 
-def test_reminders_command_is_a_placeholder(make):
+def test_reminders_command_lists_without_llm(make):
     h = make()
-    assert h.turn(h.user(), "/recordatorios").reply == REMINDERS_SOON_REPLY
+    assert h.turn(h.user(), "/recordatorios").reply == REMINDERS_EMPTY_REPLY
     assert h.llm.calls == []
 
 
-def test_reminder_awaiting_time_routes_to_reminder_and_changes_nothing(make):
-    h = make()
+def test_reminder_awaiting_time_routes_to_reminder_without_classification(make):
+    h = make({"reminder": [reminder_extraction("llamar", "2099-12-08T10:00")]})
     user_id = h.user()
     with Session(h.engine) as session:
         reminder = h.repo(session, user_id).create_reminder(
             task="llamar", due_at=None, notify_at=None, status=ReminderStatus.AWAITING_TIME
         )
-    assert h.turn(user_id, "el martes a las 10").reply == REMINDERS_SOON_REPLY
-    assert h.llm.calls == []
+    out = h.turn(user_id, "el martes a las 10")
+    assert out.reply.startswith("✅ Recordatorio programado: «llamar»")
+    assert h.llm.purposes() == ["reminder"]
     with Session(h.engine) as session:
         stored = h.repo(session, user_id).get_reminder(reminder.id)
-        assert stored.status == ReminderStatus.AWAITING_TIME
-        assert stored.due_at is None
+        assert stored.status == ReminderStatus.PENDING
+        assert stored.due_at is not None
 
 
 # ------------------------------------------------------------- free text (rule 6 + D2)
@@ -289,13 +292,17 @@ def test_memoria_intent_without_detected_changes_changes_nothing(make):
         assert h.repo(session, user_id).list_fronts() == []
 
 
-def test_reminder_intent_is_a_placeholder(make):
-    h = make({"intent": [intent("reminder")]})
+def test_reminder_intent_schedules_a_reminder(make):
+    h = make(
+        {"intent": [intent("reminder")], "reminder": [reminder_extraction("llamar a Ana", None)]}
+    )
     user_id = h.user()
-    assert h.turn(user_id, "recuérdame llamar a Ana").reply == REMINDERS_SOON_REPLY
-    assert h.llm.purposes() == ["intent"]
+    out = h.turn(user_id, "recuérdame llamar a Ana")
+    assert out.reply.startswith("⏰ ¿Cuándo quieres que te recuerde «llamar a Ana»?")
+    assert h.llm.purposes() == ["intent", "reminder"]
     with Session(h.engine) as session:
-        assert h.repo(session, user_id).list_reminders() == []
+        [stored] = h.repo(session, user_id).list_reminders()
+        assert stored.status == ReminderStatus.AWAITING_TIME
 
 
 def test_topic_closed_is_carried_in_graph_state(make):

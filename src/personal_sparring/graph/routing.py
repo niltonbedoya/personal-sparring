@@ -46,6 +46,7 @@ class Action(StrEnum):
     REMINDERS_COMMAND = "reminders_command"
     AWAITING_TIME = "awaiting_time"
     REMINDER_REQUEST = "reminder_request"
+    CANCEL_REMINDER = "cancel_reminder"
     # personal
     START = "start"
     SKIP_ONBOARDING = "skip_onboarding"
@@ -70,6 +71,7 @@ class RouteDecision:
 _COMMANDS: dict[str, RouteDecision] = {
     "/bitacora": RouteDecision(Target.MEMORIA, Action.CHRONICLE_COMMAND),
     "/recordatorios": RouteDecision(Target.REMINDER, Action.REMINDERS_COMMAND),
+    "/cancelar": RouteDecision(Target.REMINDER, Action.CANCEL_REMINDER),
     "/perfil": RouteDecision(Target.MEMORIA, Action.PROFILE),
     "/frentes": RouteDecision(Target.MEMORIA, Action.FRONTS),
     "/ayuda": RouteDecision(Target.REPLY, Action.HELP),

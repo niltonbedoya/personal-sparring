@@ -49,6 +49,7 @@ def test_callback_wins_over_state_and_pending_reminder():
     [
         ("/bitacora", RouteDecision(Target.MEMORIA, Action.CHRONICLE_COMMAND)),
         ("/recordatorios", RouteDecision(Target.REMINDER, Action.REMINDERS_COMMAND)),
+        ("/cancelar", RouteDecision(Target.REMINDER, Action.CANCEL_REMINDER)),
         ("/perfil", RouteDecision(Target.MEMORIA, Action.PROFILE)),
         ("/frentes", RouteDecision(Target.MEMORIA, Action.FRONTS)),
         ("/ayuda", RouteDecision(Target.REPLY, Action.HELP)),

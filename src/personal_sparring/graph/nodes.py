@@ -4,7 +4,8 @@
 general mode or the D4 onboarding interview; `auditor` gates every LLM reply (D5) and
 sends rejected drafts back to their specialist through a graph edge (max 2 retries).
 `memoria` drafts chronicle proposals, resolves them only on explicit approval and applies
-front changes (D6); `reminder` keeps its deterministic placeholder until phase 6.
+front changes (D6); `reminder` reads reminder requests with the LLM and validates,
+stores and confirms them deterministically (D7).
 Every node emits one sanitized `graph.node` log event.
 """
 
@@ -31,6 +32,7 @@ from personal_sparring.graph.prompts import (
     fence_audit_notes,
     fence_candidate_reply,
 )
+from personal_sparring.graph.reminders import ReminderFlow
 from personal_sparring.graph.routing import (
     Action,
     Target,
@@ -231,8 +233,25 @@ class Nodes:
 
     # --------------------------------------------------------------------- reminder
     def reminder(self, state: TurnState) -> TurnState:
-        # /recordatorios, reminders awaiting a time and new requests: Phase 6.
-        return {"reply": replies.REMINDERS_SOON_REPLY, "needs_audit": False}
+        action = state.get("action")
+        flow = ReminderFlow(
+            self.deps.session_factory,
+            self.deps.llm,
+            state["user_id"],
+            now=self.deps.clock(),
+            fallback_zone=self.deps.settings.tz,
+        )
+        text = state.get("text", "")
+        if action == Action.REMINDERS_COMMAND:
+            reply = flow.list_pending()
+        elif action == Action.CANCEL_REMINDER:
+            reply = flow.cancel(text)
+        elif action == Action.AWAITING_TIME:
+            reply = flow.follow_up(text)
+        else:  # Action.REMINDER_REQUEST: free text classified as `reminder`
+            reply = flow.request(text)
+        # Deterministic replies: never audited, logged as `reminder/static`.
+        return {"reply": reply, "needs_audit": False}
 
     # ---------------------------------------------------------------------- auditor
     def auditor(self, state: TurnState) -> TurnState:

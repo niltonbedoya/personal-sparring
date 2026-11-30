@@ -53,15 +53,44 @@ HELP_REPLY = (
     "/perfil — resumen de tu perfil\n"
     "/frentes — tus frentes activos\n"
     "/bitacora — proponer una entrada de bitácora\n"
-    "/recordatorios — tus recordatorios\n"
+    "/recordatorios — tus recordatorios pendientes\n"
+    "/cancelar <código> — cancelar un recordatorio\n"
     "/saltar — saltar la entrevista inicial\n"
     "/ayuda — esta ayuda\n\n"
     "También puedes escribirme libremente sobre una decisión de trabajo o una situación "
     "personal."
 )
 
-REMINDERS_SOON_REPLY = (
-    "⏰ Los recordatorios estarán disponibles muy pronto. Todavía no he programado nada."
+# ----------------------------------------------------------------- reminders (D7, S9)
+REMINDER_ASK_DATE = "⏰ ¿Cuándo quieres que te recuerde «{task}»? Dime el día y la hora."
+REMINDER_ASK_TIME = "⏰ ¿A qué hora del {date} quieres que te recuerde «{task}»?"
+REMINDER_PAST = (
+    "⏰ El {when} ya ha pasado, así que no lo programo. Dime una fecha futura para «{task}»."
+)
+REMINDER_SCHEDULED = "✅ Recordatorio programado: «{task}», el {due}.\n🔔 Te aviso el {notify}."
+REMINDER_REPHRASE_REPLY = (
+    "⏰ No he entendido bien el recordatorio. ¿Me lo repites indicando qué, qué día y a qué hora?"
+)
+REMINDER_GIVEN_UP = "⏰ Dejo «{task}» sin programar. Cuando tengas la fecha, vuelve a pedírmelo."
+REMINDER_DROPPED = "🗑️ Vale, no programo «{task}»."
+REMINDER_SUPERSEDED = "🗑️ Dejo «{task}» sin programar y paso a tu nuevo recordatorio."
+REMINDERS_EMPTY_REPLY = "⏰ No tienes recordatorios pendientes."
+REMINDERS_LIST_HEADER = "⏰ Tus recordatorios pendientes:"
+REMINDERS_LIST_ITEM = "• [{code}] «{task}» — {due} (aviso: {notify})"
+REMINDERS_LIST_MORE = "… y {count} más"
+REMINDERS_LIST_FOOTER = "Para cancelar uno: /cancelar <código> (por ejemplo /cancelar {code})"
+REMINDER_CANCELLED = "🗑️ Recordatorio cancelado: «{task}»."
+REMINDER_CANCEL_NOT_FOUND_REPLY = (
+    "No encuentro ese recordatorio pendiente. Mira los números con /recordatorios."
+)
+REMINDER_CANCEL_USAGE_REPLY = (
+    "Usa /cancelar <código> con el código entre corchetes que aparece en /recordatorios."
+)
+REMINDER_CANCEL_AMBIGUOUS_REPLY = (
+    "Ese código coincide con varios recordatorios. Escribe el código completo de /recordatorios."
+)
+REMINDER_CANCEL_IN_FLIGHT_REPLY = (
+    "⏳ Ese recordatorio ya se está enviando, así que no puedo cancelarlo."
 )
 
 NO_PROFILE_REPLY = (
