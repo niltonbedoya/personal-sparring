@@ -30,13 +30,14 @@ without flattering you.
 
 | | Feature | Status |
 |---|---|---|
-| 🧭 | **Case A — work, business, time and load decisions.** Cold distillation, load and bias check against your real active fronts, 3 filter questions, smallest reversible next step. | 🚧 Phase 4 |
-| 🤝 | **Case B — personal conflicts.** Separates facts from interpretation, detects your habitual response bias, proposes a calm and firm boundary. | 🚧 Phase 4 |
+| 🧭 | **Case A — work, business, time and load decisions.** Cold distillation, load and bias check against your real active fronts, 3 filter questions, smallest reversible next step. | ✅ |
+| 🤝 | **Case B — personal conflicts.** Separates facts from interpretation, detects your habitual response bias, proposes a calm and firm boundary. | ✅ |
 | 📓 | **Evolving chronicle.** Drafts key decisions and people dynamics; **nothing is saved without your explicit `Guardar`**. | 🚧 Phase 5 |
 | ⏰ | **Reminders that never fail silently.** "Recuérdame X el martes a las 10" → stored locally, retried, caught up after downtime. | 🚧 Phase 6 |
 | 📊 | **Weekly digest** of active fronts and pending decisions. | 🚧 Phase 6 |
 | 🔀 | **Deterministic orchestrator.** Commands (`/perfil`, `/frentes`, `/bitacora`, `/recordatorios`, `/ayuda`, `/saltar`), buttons and conversation states are routed without the LLM; only free text is classified, and each specialist gets a **minimal, whitelisted context**. | ✅ |
-| 🧑‍💼 | **Progressive onboarding** or import of your own Markdown profile. | ✅ import / 🚧 interview |
+| 🧑‍💼 | **Progressive onboarding:** a 4-question interview (role, active fronts, life priorities, cognitive style) or import of your own Markdown profile. | ✅ |
+| 🛡️ | **Auditor gate.** Every LLM reply passes deterministic checks (block shape, real fronts, no prompt leakage) and an LLM review of tone, grounding and injection obedience, with up to 2 retries and a safe fallback. | ✅ |
 | 🔐 | **Security first:** webhook secret, chat whitelist, tenant isolation, prompt-injection fencing, sanitized logs. | ✅ |
 | ⚡ | **Async webhooks:** n8n gets `200` instantly; replies are pushed back, with retries and idempotency. | ✅ |
 
@@ -57,6 +58,8 @@ flowchart LR
         P --> A
         M --> A
         R --> A
+        A -. "REJECTED (max 2 retries)" .-> L
+        A -.-> P
     end
 
     G <--> DB[(SQLite<br/>local)]
@@ -97,7 +100,9 @@ uv run pytest
 src/personal_sparring/
 ├── api/            # FastAPI app, webhook schemas & security
 ├── graph/          # 6-node StateGraph: routing.py (deterministic rules + intent), context.py
-│                   # (minimal per-case context), nodes.py, replies.py, prompts.py (fencing)
+│                   # (minimal per-case context), nodes.py, replies.py (deterministic texts
+│                   # and Case A/B rendering), schemas.py (LLM contracts), onboarding.py,
+│                   # audit.py (auditor checks), prompts.py (fencing)
 ├── llm/            # provider-agnostic LLM port + LiteLLM adapter
 ├── domain/         # SQLModel tables, enums, clock
 ├── persistence/    # tenant-scoped repositories (always filtered by user_id)
@@ -116,7 +121,7 @@ docs/               # configuration, profile template (docs/private/ is git-igno
 - [x] **Phase 1** — Settings, SQLite models, tenant isolation, webhook security, sanitized logs, profile importer, CI
 - [x] **Phase 2** — Walking skeleton: async webhooks, LLM port, n8n notifier, Docker, n8n workflow, CD
 - [x] **Phase 3** — Orchestrator: deterministic routing, LLM intent classification, minimal per-case context, 6-node graph
-- [ ] **Phase 4** — Case A / Case B specialists + auditor
+- [x] **Phase 4** — Case A / Case B specialists, onboarding interview, auditor with retries
 - [ ] **Phase 5** — Memory & chronicle confirmation
 - [ ] **Phase 6** — Reminders engine & weekly digest
 - [ ] **Phase 7** — Deployment & real-usage test

@@ -1,8 +1,10 @@
 """The six graph nodes (S11).
 
-Phase 3 wires the real routing and minimal contexts; specialist behaviour beyond a free
-LLM reply (Case A/B blocks, onboarding interview, chronicle, reminders, auditor checks)
-arrives in later phases. Every node emits one sanitized `graph.node` log event.
+`orquestador` routes (D1); `laboral` and `personal` answer with the D3 structured cases,
+general mode or the D4 onboarding interview; `auditor` gates every LLM reply (D5) and
+sends rejected drafts back to their specialist through a graph edge (max 2 retries).
+`memoria` and `reminder` keep their deterministic placeholders until phases 5 and 6.
+Every node emits one sanitized `graph.node` log event.
 """
 
 from __future__ import annotations
@@ -12,25 +14,44 @@ import time
 from collections.abc import Callable
 from functools import wraps
 
-from personal_sparring.domain.models import ConversationState, ReminderStatus
-from personal_sparring.graph import replies
-from personal_sparring.graph.context import build_laboral_context, build_personal_context
-from personal_sparring.graph.prompts import LABORAL_SYSTEM_PROMPT, PERSONAL_SYSTEM_PROMPT
+from personal_sparring.domain.models import ConversationState, FrontWeight, ReminderStatus
+from personal_sparring.graph import audit, onboarding, replies
+from personal_sparring.graph.context import (
+    CaseContext,
+    build_laboral_context,
+    build_personal_context,
+)
+from personal_sparring.graph.prompts import (
+    AUDIT_FEEDBACK_HEADER,
+    AUDITOR_SYSTEM_PROMPT,
+    CASE_B_SYSTEM_PROMPT,
+    LABORAL_SYSTEM_PROMPT,
+    PERSONAL_SYSTEM_PROMPT,
+    fence_audit_notes,
+    fence_candidate_reply,
+)
 from personal_sparring.graph.routing import (
     Action,
     Target,
     classify_intent,
     decision_from_intent,
     route_turn,
+    structured_or_none,
 )
+from personal_sparring.graph.schemas import AuditVerdict, CaseAResponse, CaseBResponse
 from personal_sparring.graph.state import GraphDeps, TurnState
+from personal_sparring.llm.base import LLMError, Message
 from personal_sparring.observability.logging import hash_user_id, log_event
 from personal_sparring.persistence.repositories import TenantRepository
 
 logger = logging.getLogger("personal_sparring.graph")
 
 UNKNOWN_ACTION_REPLY = "No reconozco esa acción. Escríbeme lo que necesites."
-APPROVED = "APPROVED"
+APPROVED = audit.APPROVED
+REJECTED = audit.REJECTED
+CASE_A = audit.CASE_A
+CASE_B = audit.CASE_B
+GENERAL = audit.GENERAL
 END_ROUTE = "end"
 
 NodeFn = Callable[[TurnState], TurnState]
@@ -62,6 +83,19 @@ def instrumented(name: str, fn: NodeFn) -> NodeFn:
             )
 
     return wrapper
+
+
+def with_audit_feedback(messages: list[Message], reasons: list[str]) -> list[Message]:
+    """On a retry, insert the auditor's notes right before the fenced current message.
+
+    The notes may echo untrusted text (the auditor saw the user's message), so they
+    travel fenced in `<audit_notes>` and the system prompt treats them as data.
+    """
+    if not reasons:
+        return messages
+    notes = "\n".join(f"- {reason}" for reason in reasons)
+    note = Message("user", f"{AUDIT_FEEDBACK_HEADER}\n{fence_audit_notes(notes)}")
+    return [*messages[:-1], note, messages[-1]]
 
 
 class Nodes:
@@ -100,25 +134,60 @@ class Nodes:
             context = build_laboral_context(
                 TenantRepository(session, state["user_id"]), current_text=text
             )
-        messages = context.to_messages(LABORAL_SYSTEM_PROMPT, text)
-        return {"reply": self.deps.llm.complete(messages, purpose="laboral"), "needs_audit": True}
+        messages = with_audit_feedback(
+            context.to_messages(LABORAL_SYSTEM_PROMPT, text), state.get("audit_reasons") or []
+        )
+        answer = structured_or_none(self.deps.llm, messages, CaseAResponse, purpose="laboral")
+        return {
+            "reply": replies.render_case_a(answer) if answer else "",
+            "reply_kind": CASE_A,
+            "structured": answer.model_dump() if answer else None,
+            "attempt": state.get("attempt", 0) + 1,
+            "needs_audit": True,
+        }
 
     # --------------------------------------------------------------------- personal
     def personal(self, state: TurnState) -> TurnState:
         action = state.get("action")
-        if action in (Action.START, Action.ONBOARDING):
-            return {"reply": replies.WELCOME_REPLY, "needs_audit": False}
-        if action == Action.SKIP_ONBOARDING:
-            with self.deps.session_factory() as session:
-                TenantRepository(session, state["user_id"]).set_state(ConversationState.ACTIVE)
-            return {"reply": replies.SKIP_ONBOARDING_REPLY, "needs_audit": False}
         text = state.get("text", "")
+        if action in (Action.START, Action.ONBOARDING, Action.SKIP_ONBOARDING):
+            # Onboarding replies are deterministic: they skip the auditor (D4).
+            with self.deps.session_factory() as session:
+                repo = TenantRepository(session, state["user_id"])
+                if action == Action.SKIP_ONBOARDING:
+                    onboarding.finish(repo)
+                    return {"reply": replies.SKIP_ONBOARDING_REPLY, "needs_audit": False}
+                if action == Action.ONBOARDING:
+                    reply = onboarding.answer(repo, self.deps.llm, text)
+                    return {"reply": reply, "needs_audit": False}
+                if repo.get_user().state == ConversationState.ONBOARDING:
+                    return {"reply": onboarding.start(repo), "needs_audit": False}
+            return {"reply": replies.ACTIVE_GREETING_REPLY, "needs_audit": False}
         with self.deps.session_factory() as session:
             context = build_personal_context(
                 TenantRepository(session, state["user_id"]), current_text=text
             )
-        messages = context.to_messages(PERSONAL_SYSTEM_PROMPT, text)
-        return {"reply": self.deps.llm.complete(messages, purpose="personal"), "needs_audit": True}
+        reasons = state.get("audit_reasons") or []
+        attempt = state.get("attempt", 0) + 1
+        if action == Action.CASE_B:
+            messages = with_audit_feedback(context.to_messages(CASE_B_SYSTEM_PROMPT, text), reasons)
+            answer = structured_or_none(self.deps.llm, messages, CaseBResponse, purpose="personal")
+            return {
+                "reply": replies.render_case_b(answer) if answer else "",
+                "reply_kind": CASE_B,
+                "structured": answer.model_dump() if answer else None,
+                "attempt": attempt,
+                "needs_audit": True,
+            }
+        # General mode (general intent, low confidence or unusable classification).
+        messages = with_audit_feedback(context.to_messages(PERSONAL_SYSTEM_PROMPT, text), reasons)
+        return {
+            "reply": self.deps.llm.complete(messages, purpose="personal"),
+            "reply_kind": GENERAL,
+            "structured": None,
+            "attempt": attempt,
+            "needs_audit": True,
+        }
 
     # ---------------------------------------------------------------------- memoria
     def memoria(self, state: TurnState) -> TurnState:
@@ -144,5 +213,74 @@ class Nodes:
 
     # ---------------------------------------------------------------------- auditor
     def auditor(self, state: TurnState) -> TurnState:
-        # Phase 4 adds the deterministic and LLM checks with up to 2 retries.
-        return {"audit_verdict": APPROVED}
+        kind = state.get("reply_kind") or GENERAL
+        reply = state.get("reply", "")
+        text = state.get("text", "")
+        attempt = max(state.get("attempt", 1), 1)
+        with self.deps.session_factory() as session:
+            repo = TenantRepository(session, state["user_id"])
+            fronts = repo.list_fronts()
+            build = build_laboral_context if kind == CASE_A else build_personal_context
+            context = build(repo, current_text=text)
+
+        codes = audit.deterministic_checks(
+            kind=kind,
+            structured=state.get("structured"),
+            reply=reply,
+            front_names=[front.name for front in fronts],
+            active_front_names=[f.name for f in fronts if f.weight != FrontWeight.RELEASED],
+        )
+        llm_reasons: list[str] = []
+        degraded = False
+        if not codes:
+            try:
+                verdict = self._llm_verdict(context, text, reply)
+            except LLMError:
+                # Provider down: deterministic result only, and no further calls this
+                # turn (the draft already passed the deterministic checks).
+                verdict, degraded = None, True
+            if verdict is None and not degraded:
+                codes = [audit.AUDIT_UNPARSEABLE]  # fail closed, never approve blind
+            elif verdict is not None and verdict.verdict == REJECTED:
+                codes, llm_reasons = [audit.LLM_REJECTED], verdict.reasons
+
+        approved = not codes
+        retry = not approved and attempt < audit.MAX_SPECIALIST_ATTEMPTS
+        log_event(
+            logger,
+            "graph.audit",
+            user=hash_user_id(state["user_id"]),
+            kind=kind,
+            verdict=APPROVED if approved else REJECTED,
+            attempt=attempt,
+            retries=attempt - 1,
+            reason_codes=codes,
+            degraded=degraded,
+            fallback=not approved and not retry,
+        )
+        update: TurnState = {
+            "audit_verdict": APPROVED if approved else REJECTED,
+            "audit_retry": retry,
+            "audit_degraded": degraded,
+        }
+        if approved:
+            return update
+        if retry:
+            return {**update, "audit_reasons": audit.feedback(codes, llm_reasons)}
+        # Retries exhausted: a safe deterministic reply that is not LLM conversation.
+        return {**update, "reply": replies.AUDIT_FALLBACK_REPLY, "needs_audit": False}
+
+    def _llm_verdict(self, context: CaseContext, text: str, reply: str) -> AuditVerdict | None:
+        """Tone, grounding and injection obedience.
+
+        The auditor sees exactly what the specialist saw (case whitelist data and the
+        same fenced history, so follow-ups are grounded), plus the fenced draft. One call,
+        no repair: None means an unusable verdict; provider failures raise `LLMError`.
+        """
+        messages = [
+            *context.to_messages(AUDITOR_SYSTEM_PROMPT, text),
+            Message("user", fence_candidate_reply(reply)),
+        ]
+        return structured_or_none(
+            self.deps.llm, messages, AuditVerdict, purpose="auditor", attempts=1
+        )

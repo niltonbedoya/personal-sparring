@@ -204,10 +204,12 @@ class TenantRepository:
     def recent_conversation(
         self, limit: int, *, assistant_nodes: Collection[str]
     ) -> list[ConversationLog]:
-        """Last `limit` conversational logs, oldest first: user messages that are not
-        commands, and assistant replies whose `node` is one of `assistant_nodes`."""
+        """Last `limit` conversational logs, oldest first: untagged user messages that are
+        not commands (tagged ones, e.g. onboarding answers, are profile data), and assistant
+        replies whose `node` is one of `assistant_nodes`."""
         is_user_text = and_(
             col(ConversationLog.role) == "user",
+            col(ConversationLog.node).is_(None),
             not_(func.ltrim(col(ConversationLog.content)).startswith("/")),
         )
         is_assistant_reply = and_(

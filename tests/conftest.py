@@ -42,3 +42,32 @@ def engine(settings):
 def session(engine) -> Iterator[Session]:
     with Session(engine) as s:
         yield s
+
+
+@pytest.fixture
+def make(engine, settings):
+    """Factory for a graph `Harness` driven by a scripted `FakeLLM`."""
+    from personal_sparring.llm.base import FakeLLM
+    from tests.graph_support import Harness
+
+    def factory(script: dict | None = None, llm=None) -> Harness:
+        return Harness(engine, settings, llm or FakeLLM(script or {}))
+
+    return factory
+
+
+@pytest.fixture
+def graph_logs():
+    """Records emitted on the `personal_sparring.graph` logger (propagation is off)."""
+    import logging
+
+    from tests.graph_support import ListHandler
+
+    logger = logging.getLogger("personal_sparring.graph")
+    handler = ListHandler()
+    previous = logger.level
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    yield handler.records
+    logger.removeHandler(handler)
+    logger.setLevel(previous)
