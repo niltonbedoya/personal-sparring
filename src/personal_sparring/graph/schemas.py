@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class CaseAResponse(BaseModel):
@@ -35,10 +35,20 @@ class CaseBResponse(BaseModel):
     limite_sano: str
 
 
+_FRONT_WEIGHTS = frozenset({"high", "medium", "low", "released", "unknown"})
+
+
 class ExtractedFront(BaseModel):
     name: str
-    weight: Literal["high", "medium", "low", "unknown"] = "unknown"
+    weight: Literal["high", "medium", "low", "released", "unknown"] = "unknown"
     status: str = ""
+
+    @field_validator("weight", mode="before")
+    @classmethod
+    def _unknown_weight(cls, value: object) -> str:
+        """A weight outside the enum must not discard the whole extraction."""
+        text = str(value or "").strip().casefold()
+        return text if text in _FRONT_WEIGHTS else "unknown"
 
 
 class FrontsExtraction(BaseModel):

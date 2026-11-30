@@ -207,3 +207,16 @@ def test_start_during_onboarding_restarts_the_interview(make):
     assert h.turn(user_id, "/start").reply == WELCOME_REPLY
     state, step, _, _ = snapshot(h, user_id)
     assert (state, step) == (ConversationState.ONBOARDING, 1)
+
+
+def test_extracted_front_with_an_unknown_weight_is_stored_as_unknown(make):
+    weird = {"name": "Huerto", "weight": "urgentísimo", "status": "en curso"}
+    h = make({"onboarding": [extraction(ALFA, weird)]})
+    user_id = onboarding_user(h, step=2)
+    h.turn(user_id, FRONTS)
+    _, _, profile, fronts = snapshot(h, user_id)
+    assert {(f.name, f.weight) for f in fronts} == {
+        ("Proyecto Alfa", FrontWeight.HIGH),
+        ("Huerto", FrontWeight.UNKNOWN),
+    }
+    assert profile is None or profile.notes == ""
