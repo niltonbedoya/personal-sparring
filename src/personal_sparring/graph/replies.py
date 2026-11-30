@@ -64,6 +64,19 @@ REMINDERS_SOON_REPLY = (
     "⏰ Los recordatorios estarán disponibles muy pronto. Todavía no he programado nada."
 )
 
+# ----------------------------------------------------------------- reminders (D7, S9)
+REMINDER_ASK_DATE = "⏰ ¿Cuándo quieres que te recuerde «{task}»? Dime el día y la hora."
+REMINDER_ASK_TIME = "⏰ ¿A qué hora del {date} quieres que te recuerde «{task}»?"
+REMINDER_PAST = (
+    "⏰ El {when} ya ha pasado, así que no lo programo. Dime una fecha futura para «{task}»."
+)
+REMINDER_SCHEDULED = "✅ Recordatorio programado: «{task}», el {due}.\n🔔 Te aviso el {notify}."
+REMINDER_REPHRASE_REPLY = (
+    "⏰ No he entendido bien el recordatorio. ¿Me lo repites indicando qué, qué día y a qué hora?"
+)
+REMINDER_GIVEN_UP = "⏰ Dejo «{task}» sin programar. Cuando tengas la fecha, vuelve a pedírmelo."
+REMINDER_DROPPED = "🗑️ Vale, no programo «{task}»."
+
 NO_PROFILE_REPLY = (
     "Aún no tengo tu perfil. Puedes contármelo poco a poco o importarlo desde tu archivo Markdown."
 )

@@ -41,7 +41,7 @@ from personal_sparring.llm.base import FakeLLM, LLMError, OfflineLLM
 from personal_sparring.notifier import Button, RecordingNotifier
 from personal_sparring.persistence.repositories import TenantRepository, UserDirectory
 from tests.conftest import ALLOWED_CHAT, TEST_SECRET
-from tests.graph_support import approved, case_a, chronicle_draft, intent
+from tests.graph_support import approved, case_a, chronicle_draft, intent, reminder_extraction
 from tests.graph_support import prompt as prompt_of
 
 LLM_REPLY_NODE = TurnOutput(reply="", buttons=[], node="laboral", llm_generated=True).log_node
@@ -562,6 +562,10 @@ def test_any_other_command_or_callback_ends_text_confirmation(make, text, callba
 
 def test_reminder_route_ends_text_confirmation(make):
     h, user_id, proposal_id = awaiting_after_bitacora(make)
+    h.llm.script["reminder"] = [
+        reminder_extraction("llamar", "2099-12-08", has_time=False),
+        reminder_extraction("llamar", None),
+    ]
     with Session(h.engine) as session:
         h.repo(session, user_id).create_reminder(
             task="llamar", due_at=None, notify_at=None, status=ReminderStatus.AWAITING_TIME

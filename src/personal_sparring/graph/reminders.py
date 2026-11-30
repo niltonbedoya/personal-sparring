@@ -1,0 +1,229 @@
+"""Reminder node logic (D7, S9): extraction, deterministic validation and storage.
+
+The LLM only reads the request (purpose "reminder", D2 reminder context: timezone and
+local now, plus the fenced current message). Every date is validated here: no date ->
+ask when (stored as `awaiting_time`); a date without a time -> ask the time (the date is
+kept); past -> refused; the notice defaults to one hour before and never lies in the past.
+Replies are deterministic (`reminder/static`) and never audited. Stored times are UTC.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+from personal_sparring.domain.models import Reminder, ReminderStatus
+from personal_sparring.graph import replies
+from personal_sparring.graph.context import build_reminder_context, truncate
+from personal_sparring.graph.prompts import REMINDER_SYSTEM_PROMPT, neutralize_tags
+from personal_sparring.graph.routing import normalize_word, structured_or_none
+from personal_sparring.graph.schemas import ReminderExtraction
+from personal_sparring.llm.base import LLMClient
+from personal_sparring.persistence.repositories import TenantRepository
+from personal_sparring.scheduler.dates import (
+    format_local,
+    format_local_date,
+    local_today,
+    to_utc,
+    zone_or,
+)
+
+TASK_MAX_CHARS = 200
+DEFAULT_NOTICE = timedelta(hours=1)
+LATE_NOTICE = timedelta(minutes=1)
+# Follow-ups that still leave the reminder without a usable date before it is dropped,
+# so a user is never trapped in the reminder route (D1 rule 5).
+MAX_FOLLOW_UPS = 3
+CANCEL_WORDS = frozenset({"cancelar", "cancela", "olvidalo", "dejalo", "nada", "no"})
+_DATE_ONLY_LENGTH = len("YYYY-MM-DD")
+
+
+class InvalidExtraction(ValueError):
+    """The model answered, but a field cannot be used (unparseable or negative)."""
+
+
+@dataclass(frozen=True)
+class Plan:
+    kind: Literal["scheduled", "ask_date", "ask_time", "past"]
+    due_at: datetime | None = None
+    notify_at: datetime | None = None
+    day: date | None = None
+    when: str = ""
+
+
+def clean_task(task: str) -> str:
+    return truncate(" ".join(neutralize_tags(task).split()), TASK_MAX_CHARS)
+
+
+def _parse_local(value: str, zone: ZoneInfo) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError as exc:
+        raise InvalidExtraction("unparseable date") from exc
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(zone).replace(tzinfo=None)
+    return parsed.replace(second=0, microsecond=0)
+
+
+def plan(
+    extraction: ReminderExtraction,
+    *,
+    zone: ZoneInfo,
+    now: datetime,
+    known_day: date | None = None,
+) -> Plan:
+    """Deterministic validation of an extraction (raises `InvalidExtraction`)."""
+    raw_due = (extraction.due_local or "").strip()
+    if not raw_due:
+        return Plan("ask_time", day=known_day) if known_day else Plan("ask_date")
+    due_local = _parse_local(raw_due, zone)
+    if not extraction.has_time or len(raw_due) <= _DATE_ONLY_LENGTH:
+        day = due_local.date()
+        if day < local_today(now, zone):
+            return Plan("past", when=format_local_date(day, now=now, zone=zone))
+        return Plan("ask_time", day=day)
+    due_at = to_utc(due_local, zone)
+    if due_at <= now:
+        return Plan("past", when=format_local(due_at, zone, now=now))
+    notify_at = _notice(extraction, due_at, zone)
+    notify_at = min(notify_at, due_at)
+    if notify_at <= now:
+        notify_at = min(now + LATE_NOTICE, due_at)
+    return Plan("scheduled", due_at=due_at, notify_at=notify_at)
+
+
+def _notice(extraction: ReminderExtraction, due_at: datetime, zone: ZoneInfo) -> datetime:
+    if extraction.notify_local and extraction.notify_local.strip():
+        return to_utc(_parse_local(extraction.notify_local, zone), zone)
+    if extraction.notify_offset_minutes is not None:
+        if extraction.notify_offset_minutes < 0:
+            raise InvalidExtraction("negative offset")
+        return due_at - timedelta(minutes=extraction.notify_offset_minutes)
+    return due_at - DEFAULT_NOTICE
+
+
+# --------------------------------------------------------------------------- node API
+class ReminderFlow:
+    def __init__(self, session_factory, llm: LLMClient, user_id: str, *, now, fallback_zone):
+        self.session_factory = session_factory
+        self.llm = llm
+        self.user_id = user_id
+        self.now: datetime = now
+        self.fallback_zone: ZoneInfo = fallback_zone
+
+    def _zone(self, repo: TenantRepository) -> ZoneInfo:
+        return zone_or(repo.get_user().timezone, self.fallback_zone)
+
+    def _extract(self, text: str, extra: dict) -> ReminderExtraction | None:
+        """One provider call (plus one repair on invalid output); provider failures
+        propagate so the runner answers with its fallback."""
+        with self.session_factory() as session:
+            context = build_reminder_context(TenantRepository(session, self.user_id), now=self.now)
+        if extra:
+            context = dataclasses.replace(context, data={**context.data, **extra})
+        messages = context.to_messages(REMINDER_SYSTEM_PROMPT, text)
+        return structured_or_none(self.llm, messages, ReminderExtraction, purpose="reminder")
+
+    # ------------------------------------------------------------------ new request
+    def request(self, text: str) -> str:
+        extraction = self._extract(text, {})
+        if extraction is None:
+            return replies.REMINDER_REPHRASE_REPLY
+        task = clean_task(extraction.task)
+        if not task:
+            return replies.REMINDER_REPHRASE_REPLY
+        with self.session_factory() as session:
+            repo = TenantRepository(session, self.user_id)
+            zone = self._zone(repo)
+            try:
+                result = plan(extraction, zone=zone, now=self.now)
+            except InvalidExtraction:
+                return replies.REMINDER_REPHRASE_REPLY
+            if result.kind == "past":
+                return replies.REMINDER_PAST.format(when=result.when, task=task)
+            if result.kind == "scheduled":
+                repo.create_reminder(task=task, due_at=result.due_at, notify_at=result.notify_at)
+                return self._scheduled_reply(task, result, zone)
+            # Only one reminder waits for its time: older ones are superseded.
+            for old in repo.list_reminders([ReminderStatus.AWAITING_TIME]):
+                old.status = ReminderStatus.CANCELLED
+                repo.save_reminder(old)
+            repo.create_reminder(
+                task=task,
+                due_at=to_utc(datetime.combine(result.day, datetime.min.time()), zone)
+                if result.day
+                else None,
+                notify_at=None,
+                status=ReminderStatus.AWAITING_TIME,
+            )
+            return self._ask_reply(task, result, zone)
+
+    # ------------------------------------------------------------------- follow-up
+    def follow_up(self, text: str) -> str:
+        with self.session_factory() as session:
+            repo = TenantRepository(session, self.user_id)
+            waiting = repo.list_reminders([ReminderStatus.AWAITING_TIME])
+            if not waiting:
+                return replies.REMINDER_REPHRASE_REPLY
+            reminder = waiting[-1]
+            task, zone = reminder.task, self._zone(repo)
+            known_day = reminder.due_at.astimezone(zone).date() if reminder.due_at else None
+            if normalize_word(text) in CANCEL_WORDS:
+                self._close(repo, reminder, ReminderStatus.CANCELLED)
+                return replies.REMINDER_DROPPED.format(task=task)
+        extra = {"pending_task": task}
+        if known_day:
+            extra["known_date"] = known_day.isoformat()
+        extraction = self._extract(text, extra)
+        if extraction is None:
+            return replies.REMINDER_REPHRASE_REPLY
+        try:
+            result = plan(extraction, zone=zone, now=self.now, known_day=known_day)
+        except InvalidExtraction:
+            return replies.REMINDER_REPHRASE_REPLY
+        with self.session_factory() as session:
+            repo = TenantRepository(session, self.user_id)
+            reminder = repo.get_reminder(reminder.id)
+            if reminder is None or reminder.status != ReminderStatus.AWAITING_TIME:
+                return replies.REMINDER_REPHRASE_REPLY
+            if result.kind == "scheduled":
+                reminder.due_at = result.due_at
+                reminder.notify_at = result.notify_at
+                reminder.status = ReminderStatus.PENDING
+                reminder.attempts = 0
+                reminder.next_attempt_at = None
+                repo.save_reminder(reminder)
+                return self._scheduled_reply(task, result, zone)
+            reminder.attempts += 1
+            if reminder.attempts >= MAX_FOLLOW_UPS:
+                self._close(repo, reminder, ReminderStatus.CANCELLED)
+                return replies.REMINDER_GIVEN_UP.format(task=task)
+            if result.kind == "ask_time" and result.day:
+                reminder.due_at = to_utc(datetime.combine(result.day, datetime.min.time()), zone)
+            repo.save_reminder(reminder)
+            if result.kind == "past":
+                return replies.REMINDER_PAST.format(when=result.when, task=task)
+            return self._ask_reply(task, result, zone)
+
+    # -------------------------------------------------------------------- helpers
+    @staticmethod
+    def _close(repo: TenantRepository, reminder: Reminder, status: ReminderStatus) -> None:
+        reminder.status = status
+        repo.save_reminder(reminder)
+
+    def _scheduled_reply(self, task: str, result: Plan, zone: ZoneInfo) -> str:
+        assert result.due_at is not None and result.notify_at is not None
+        return replies.REMINDER_SCHEDULED.format(
+            task=task,
+            due=format_local(result.due_at, zone, now=self.now),
+            notify=format_local(result.notify_at, zone, now=self.now),
+        )
+
+    def _ask_reply(self, task: str, result: Plan, zone: ZoneInfo) -> str:
+        if result.kind == "ask_time" and result.day:
+            day = format_local_date(result.day, now=self.now, zone=zone)
+            return replies.REMINDER_ASK_TIME.format(date=day, task=task)
+        return replies.REMINDER_ASK_DATE.format(task=task)

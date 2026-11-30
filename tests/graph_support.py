@@ -18,10 +18,13 @@ from personal_sparring.persistence.repositories import TenantRepository, UserDir
 
 
 class Harness:
-    def __init__(self, engine, settings, llm) -> None:
+    def __init__(self, engine, settings, llm, clock=None) -> None:
         self.engine = engine
         self.llm = llm
-        deps = GraphDeps(llm=llm, session_factory=lambda: Session(engine), settings=settings)
+        extra = {"clock": clock} if clock is not None else {}
+        deps = GraphDeps(
+            llm=llm, session_factory=lambda: Session(engine), settings=settings, **extra
+        )
         self.runner = GraphRunner(build_graph(deps, make_checkpointer("memory")))
 
     def user(self, chat_id: int = 1001, state: ConversationState = ConversationState.ACTIVE) -> str:
@@ -114,6 +117,24 @@ def chronicle_draft(**overrides: Any) -> str:
         "person": None,
     }
     data.update(overrides)
+    return json.dumps(data, ensure_ascii=False)
+
+
+def reminder_extraction(
+    task: str = "llamar a Ana",
+    due_local: str | None = None,
+    *,
+    has_time: bool | None = None,
+    notify_local: str | None = None,
+    notify_offset_minutes: int | None = None,
+) -> str:
+    data = {
+        "task": task,
+        "due_local": due_local,
+        "has_time": has_time if has_time is not None else bool(due_local and "T" in due_local),
+        "notify_local": notify_local,
+        "notify_offset_minutes": notify_offset_minutes,
+    }
     return json.dumps(data, ensure_ascii=False)
 
 

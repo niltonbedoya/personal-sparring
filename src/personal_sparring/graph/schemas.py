@@ -57,6 +57,17 @@ class FrontsExtraction(BaseModel):
     fronts: list[ExtractedFront] = Field(default_factory=list)
 
 
+class ReminderExtraction(BaseModel):
+    """D7: a reminder request as the LLM reads it. Every field is validated
+    deterministically afterwards (dates, past values, defaults), never trusted as is."""
+
+    task: str = ""
+    due_local: str | None = None  # "YYYY-MM-DDTHH:MM" local, "YYYY-MM-DD" or null
+    has_time: bool = False
+    notify_local: str | None = None
+    notify_offset_minutes: int | None = None
+
+
 class AuditVerdict(BaseModel):
     """D5: the auditor LLM's verdict on tone, grounding and injection obedience."""
 

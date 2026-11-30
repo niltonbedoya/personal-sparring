@@ -50,8 +50,8 @@ def make(engine, settings):
     from personal_sparring.llm.base import FakeLLM
     from tests.graph_support import Harness
 
-    def factory(script: dict | None = None, llm=None) -> Harness:
-        return Harness(engine, settings, llm or FakeLLM(script or {}))
+    def factory(script: dict | None = None, llm=None, clock=None) -> Harness:
+        return Harness(engine, settings, llm or FakeLLM(script or {}), clock=clock)
 
     return factory
 
