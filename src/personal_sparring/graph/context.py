@@ -3,7 +3,7 @@
 Each builder reads only through a `TenantRepository` (always `user_id`-scoped) and keeps
 an explicit whitelist of fields: nothing outside it ever reaches the LLM provider.
 User-authored text (history turns and the current message) is fenced as untrusted data;
-profile data is rendered as JSON with fence tags neutralized.
+profile data travels as JSON in a separate fenced `<user_context>` block.
 """
 
 from __future__ import annotations
@@ -16,7 +16,11 @@ from zoneinfo import ZoneInfo
 
 from personal_sparring.domain.clock import utcnow
 from personal_sparring.domain.models import ChronicleCategory, ChronicleEntry
-from personal_sparring.graph.prompts import CONTEXT_HEADER, fence_user_input, neutralize_tags
+from personal_sparring.graph.prompts import (
+    fence_user_context,
+    fence_user_input,
+    neutralize_tags,
+)
 from personal_sparring.llm.base import Message
 from personal_sparring.persistence.repositories import TenantRepository
 
@@ -45,10 +49,13 @@ class CaseContext:
     history: tuple[Turn, ...] = ()
 
     def render_data(self) -> str:
-        return neutralize_tags(json.dumps(self.data, ensure_ascii=False, indent=1))
+        return json.dumps(self.data, ensure_ascii=False, indent=1)
 
     def to_messages(self, system_prompt: str, current_text: str) -> list[Message]:
-        messages = [Message("system", f"{system_prompt}\n\n{CONTEXT_HEADER}\n{self.render_data()}")]
+        messages = [
+            Message("system", system_prompt),
+            Message("user", fence_user_context(self.render_data())),
+        ]
         for turn in self.history:
             if turn.role == "user":
                 messages.append(Message("user", fence_user_input(turn.content)))
