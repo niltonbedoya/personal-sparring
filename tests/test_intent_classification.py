@@ -80,14 +80,25 @@ def _raise(exc: Exception):
 @pytest.mark.parametrize(
     "responder",
     [
-        _raise(LLMError("provider down")),
-        _raise(LLMUnavailableError("offline")),
         ["not json", "still not json"],
         [verdict("laboral", confidence=1.5), verdict("laboral", confidence=-0.1)],
         [verdict("sports"), verdict("weather")],
     ],
-    ids=["llm-error", "llm-unavailable", "invalid-json", "confidence-range", "unknown-intent"],
+    ids=["invalid-json", "confidence-range", "unknown-intent"],
 )
-def test_any_llm_failure_returns_none(responder):
+def test_invalid_output_returns_none_after_one_repair_attempt(responder):
     llm = FakeLLM({"intent": responder})
     assert classify_intent(llm, "texto libre") is None
+    assert llm.purposes() == ["intent", "intent"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [LLMError("provider down"), LLMUnavailableError("offline")],
+    ids=["llm-error", "llm-unavailable"],
+)
+def test_transport_failure_propagates_without_retry(error):
+    llm = FakeLLM({"intent": _raise(error)})
+    with pytest.raises(type(error)):
+        classify_intent(llm, "texto libre")
+    assert llm.purposes() == ["intent"]

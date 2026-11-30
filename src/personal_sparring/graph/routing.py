@@ -2,13 +2,15 @@
 
 Rules 1-5 are a pure, deterministic function of the inbound turn and the user's
 persisted state. Only free text that none of them claims (rule 6) is classified by the
-LLM, and any doubt or failure there falls back to the personal node in general mode.
+LLM: low confidence or unusable output falls back to the personal node in general mode,
+while a provider failure propagates so the runner answers with its fallback reply.
 """
 
 from __future__ import annotations
 
 import string
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal
@@ -159,16 +161,38 @@ _INTENT_DECISIONS: dict[str, RouteDecision] = {
 FALLBACK_DECISION = RouteDecision(Target.PERSONAL, Action.GENERAL)
 
 
-def classify_intent(llm: LLMClient, text: str) -> IntentClassification | None:
-    """Classify free text; None on any LLM failure (offline, error or invalid output).
+class _ProviderCallTracker:
+    """Wraps the LLM client to tell provider/transport failures (raised by `complete`)
+    apart from invalid structured output (raised later by `complete_structured`)."""
 
-    Only the current message is sent: classification needs no profile data.
+    def __init__(self, llm: LLMClient) -> None:
+        self.llm = llm
+        self.provider_failed = False
+
+    def complete(self, messages: Sequence[Message], *, purpose: str) -> str:
+        try:
+            return self.llm.complete(messages, purpose=purpose)
+        except LLMError:
+            self.provider_failed = True
+            raise
+
+
+def classify_intent(llm: LLMClient, text: str) -> IntentClassification | None:
+    """Classify free text; None when the model answered but its output was unusable.
+
+    Provider failures (`LLMUnavailableError` or any `LLMError` raised by the call itself)
+    propagate, so the runner answers with its fallback instead of making a second call
+    to a provider that is down. Only the current message is sent: classification needs
+    no profile data.
     """
     messages = [Message("system", INTENT_SYSTEM_PROMPT), Message("user", fence_user_input(text))]
+    tracker = _ProviderCallTracker(llm)
     try:
-        return complete_structured(llm, messages, IntentClassification, purpose="intent")
-    except LLMError:  # includes LLMUnavailableError and invalid structured output
-        return None
+        return complete_structured(tracker, messages, IntentClassification, purpose="intent")
+    except LLMError:
+        if tracker.provider_failed:
+            raise
+        return None  # invalid structured output after the repair attempt
 
 
 def decision_from_intent(classification: IntentClassification | None) -> RouteDecision:

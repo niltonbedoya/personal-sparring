@@ -34,7 +34,7 @@ from personal_sparring.graph.replies import (
     WELCOME_REPLY,
 )
 from personal_sparring.graph.state import GraphDeps
-from personal_sparring.llm.base import FakeLLM, LLMError, OfflineLLM
+from personal_sparring.llm.base import FakeLLM, LLMError, LLMUnavailableError, OfflineLLM
 from personal_sparring.observability.logging import JsonFormatter, hash_user_id
 from personal_sparring.persistence.repositories import TenantRepository, UserDirectory
 
@@ -315,13 +315,26 @@ def test_general_low_confidence_or_invalid_classification_go_to_personal(make, i
     assert "laboral" not in h.llm.purposes()
 
 
-def test_classifier_error_falls_back_to_personal(make):
+@pytest.mark.parametrize(
+    ("error", "expected_reply"),
+    [(LLMError("down"), FALLBACK_REPLY), (LLMUnavailableError("off"), NOT_CONFIGURED_REPLY)],
+    ids=["llm-error", "llm-unavailable"],
+)
+def test_classifier_transport_failure_replies_without_a_second_provider_call(
+    make, error, expected_reply
+):
     def boom(_messages):
-        raise LLMError("down")
+        raise error
 
-    h = make({"intent": boom, "personal": ["Respuesta general"]})
+    h = make({"intent": boom, "personal": ["never used"]})
+    assert h.turn(h.user(), "hola").reply == expected_reply
+    assert h.llm.purposes() == ["intent"]
+
+
+def test_classifier_invalid_output_still_falls_back_to_personal(make):
+    h = make({"intent": ["garbage", "more garbage"], "personal": ["Respuesta general"]})
     assert h.turn(h.user(), "hola").reply == "Respuesta general"
-    assert h.llm.purposes() == ["intent", "personal"]
+    assert h.llm.purposes() == ["intent", "intent", "personal"]
 
 
 def test_memoria_intent_is_a_placeholder_that_changes_nothing(make):
