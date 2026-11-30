@@ -45,3 +45,6 @@ htmlcov/
 Thumbs.db
 .idea/
 .vscode/
+
+# --- Machine-local agent registry (contains local paths) ---
+.atl/
