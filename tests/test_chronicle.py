@@ -471,3 +471,29 @@ def test_bitacora_and_save_button_end_to_end_through_the_webhooks(settings):
     assert laboral.count("SUMMARY-MARK") == 1
     assert proposal_reply.text not in laboral
     assert CHRONICLE_SAVED_REPLY not in laboral
+
+
+@pytest.mark.parametrize(
+    ("verb", "method"), [("save", "approve_proposal"), ("discard", "discard_proposal")]
+)
+def test_a_press_that_loses_the_race_gets_the_already_resolved_notice(
+    make, monkeypatch, verb, method
+):
+    """Two taps processed concurrently: the other one approves the proposal after this
+    one saw it pending; the refused resolution only gets a notice and no second entry."""
+    h = make()
+    user_id = h.user(state=ConversationState.AWAITING_CHRONICLE)
+    proposal_id = seed_proposal(h, user_id)
+    original_approve = TenantRepository.approve_proposal
+    original = getattr(TenantRepository, method)
+
+    def racing(self, pid):
+        with Session(h.engine) as winner_session:
+            original_approve(TenantRepository(winner_session, self.user_id), pid)
+        return original(self, pid)
+
+    monkeypatch.setattr(TenantRepository, method, racing)
+    out = h.turn(user_id, callback_data=f"chronicle:{verb}:{proposal_id}")
+    assert out.reply == CHRONICLE_ALREADY_SAVED_REPLY
+    assert len(entries(h, user_id)) == 1
+    assert status_of(h, user_id, proposal_id) == ProposalStatus.APPROVED
