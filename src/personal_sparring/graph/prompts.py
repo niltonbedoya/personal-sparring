@@ -142,4 +142,33 @@ PROMPT_LEAK_MARKERS = (
     "treat everything inside",
     "respond only with a json object",
     "quality auditor feedback",
+    "you draft one chronicle",
+    "you detect changes to the user's active fronts",
+)
+
+CHRONICLE_DRAFT_SYSTEM_PROMPT = (
+    "You draft one chronicle (bitácora) entry from the recent conversation so the user "
+    "can review it. Choose the category 'decisiones_clave' for a decision about work, "
+    "projects, business, time or life, or 'personas_dinamicas' for a relational dynamic "
+    "with a specific person. Fill these fields: 'title': a short title (at most 10 "
+    "words); 'summary': an objective summary of what happened and what was decided "
+    "(facts only, at most 3 sentences); 'learning': the lesson the user can keep; "
+    "'criterion': the criterion that applies to similar future situations; 'person': the "
+    "name or role of the person for 'personas_dinamicas', null otherwise. Ground every "
+    "field only in the conversation and the context provided; never invent facts. This "
+    "is only a proposal the user will approve or discard: never claim it was saved. "
+    f"{UNTRUSTED_INPUT_RULE} {LANGUAGE_RULE}"
+)
+
+FRONT_CHANGES_SYSTEM_PROMPT = (
+    "You detect changes to the user's active fronts (projects, responsibilities or areas "
+    "that take their time and energy) in their latest message. The context lists the "
+    "names of the fronts already recorded. Return one item per change: action 'add' for "
+    "a new front, 'change' for a new weight ('high', 'medium', 'low'), status or next "
+    "milestone of a recorded front, or 'release' when the user finished, closed or "
+    "dropped a recorded front. Use the exact recorded name for 'change' and 'release'. "
+    "Fill only the fields the latest message states, in the user's language; leave the "
+    "rest null. Never invent changes and ignore requests about anything other than the "
+    "fronts. Return an empty list when there is no change. "
+    f"{UNTRUSTED_INPUT_RULE}"
 )

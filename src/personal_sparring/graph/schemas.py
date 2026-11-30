@@ -62,3 +62,79 @@ class AuditVerdict(BaseModel):
 
     verdict: Literal["APPROVED", "REJECTED"]
     reasons: list[str] = Field(default_factory=list)
+
+
+def _required_text(value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise ValueError("must not be empty")
+    return value
+
+
+class ChronicleDraft(BaseModel):
+    """D6: a chronicle entry drafted from the recent conversation (only a proposal)."""
+
+    category: Literal["decisiones_clave", "personas_dinamicas"]
+    title: str
+    summary: str
+    learning: str = ""
+    criterion: str = ""
+    person: str | None = None
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _fold_category(cls, value: object) -> object:
+        return value.strip().casefold() if isinstance(value, str) else value
+
+    @field_validator("title", "summary")
+    @classmethod
+    def _not_empty(cls, value: str) -> str:
+        return _required_text(value)
+
+
+_CHANGE_SYNONYMS = {
+    "add": "add",
+    "new": "add",
+    "create": "add",
+    "change": "change",
+    "modify": "change",
+    "edit": "change",
+    "update": "change",
+    "release": "release",
+    "close": "release",
+    "drop": "release",
+    "remove": "release",
+}
+
+
+class FrontChange(BaseModel):
+    """One change to an active front. `weight` outside the enum means "not stated"."""
+
+    action: Literal["add", "change", "release"]
+    name: str
+    weight: Literal["high", "medium", "low", "released", "unknown"] | None = None
+    status: str | None = None
+    next_milestone: str | None = None
+
+    @field_validator("action", mode="before")
+    @classmethod
+    def _action_synonyms(cls, value: object) -> object:
+        text = str(value or "").strip().casefold()
+        return _CHANGE_SYNONYMS.get(text, text)
+
+    @field_validator("weight", mode="before")
+    @classmethod
+    def _known_weight(cls, value: object) -> str | None:
+        text = str(value or "").strip().casefold()
+        return text if text in _FRONT_WEIGHTS else None
+
+    @field_validator("name")
+    @classmethod
+    def _name_required(cls, value: str) -> str:
+        return _required_text(value)
+
+
+class ProfileUpdate(BaseModel):
+    """D6: front changes detected in a free-text `memoria` message (fronts only)."""
+
+    changes: list[FrontChange] = Field(default_factory=list)

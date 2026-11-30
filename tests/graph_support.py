@@ -102,3 +102,20 @@ def approved() -> str:
 
 def rejected(*reasons: str) -> str:
     return json.dumps({"verdict": "REJECTED", "reasons": list(reasons)}, ensure_ascii=False)
+
+
+def chronicle_draft(**overrides: Any) -> str:
+    data: dict[str, Any] = {
+        "category": "decisiones_clave",
+        "title": "TITLE-MARK",
+        "summary": "SUMMARY-MARK",
+        "learning": "LEARNING-MARK",
+        "criterion": "CRITERION-MARK",
+        "person": None,
+    }
+    data.update(overrides)
+    return json.dumps(data, ensure_ascii=False)
+
+
+def profile_update(*changes: dict[str, Any]) -> str:
+    return json.dumps({"changes": list(changes)}, ensure_ascii=False)
