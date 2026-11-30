@@ -1,0 +1,330 @@
+"""Repositories.
+
+`TenantRepository` is bound to one `user_id` at construction and adds that filter to
+EVERY query (OWASP A01 — tenant isolation is enforced here, never by callers).
+`UserDirectory` is the only identity-level entry point (lookup by channel id).
+
+Chronicle invariant: entries are only created by `approve_proposal` (explicit user
+approval) or `import_chronicle_entry` (explicit user import of their own profile).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import Session, col, select
+
+from personal_sparring.domain.clock import ensure_utc, utcnow
+from personal_sparring.domain.models import (
+    ActiveFront,
+    ChronicleCategory,
+    ChronicleEntry,
+    ChronicleProposal,
+    ConversationLog,
+    ConversationState,
+    FrontWeight,
+    ProposalStatus,
+    Reminder,
+    ReminderStatus,
+    User,
+    UserProfile,
+)
+
+
+class NotFoundError(LookupError):
+    """Raised when a record does not exist for the bound tenant."""
+
+
+def front_key(name: str) -> str:
+    return " ".join(name.casefold().split())
+
+
+class UserDirectory:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def get_by_chat_id(self, chat_id: int) -> User | None:
+        return self.session.exec(select(User).where(User.telegram_chat_id == chat_id)).first()
+
+    def create_for_chat(
+        self, chat_id: int, *, display_name: str = "", timezone: str = "Europe/Madrid"
+    ) -> User:
+        user = User(telegram_chat_id=chat_id, display_name=display_name, timezone=timezone)
+        self.session.add(user)
+        try:
+            self.session.commit()
+        except IntegrityError as exc:
+            self.session.rollback()
+            raise ValueError("chat id already registered") from exc
+        self.session.refresh(user)
+        return user
+
+    def get_or_create(self, chat_id: int, *, display_name: str = "", timezone: str) -> User:
+        return self.get_by_chat_id(chat_id) or self.create_for_chat(
+            chat_id, display_name=display_name, timezone=timezone
+        )
+
+    def list_user_ids(self) -> list[str]:
+        return list(self.session.exec(select(User.id)).all())
+
+
+class TenantRepository:
+    def __init__(self, session: Session, user_id: str) -> None:
+        if not user_id:
+            raise ValueError("user_id is required")
+        self.session = session
+        self.user_id = user_id
+
+    # ------------------------------------------------------------------ helpers
+    def _save(self, obj: Any) -> Any:
+        self.session.add(obj)
+        self.session.commit()
+        self.session.refresh(obj)
+        return obj
+
+    def _owned(self, model: type, record_id: Any) -> Any | None:
+        stmt = select(model).where(model.id == record_id, model.user_id == self.user_id)
+        return self.session.exec(stmt).first()
+
+    # --------------------------------------------------------------------- user
+    def get_user(self) -> User:
+        user = self.session.exec(select(User).where(User.id == self.user_id)).first()
+        if user is None:
+            raise NotFoundError("user")
+        return user
+
+    def set_state(self, state: ConversationState) -> User:
+        user = self.get_user()
+        user.state = state
+        return self._save(user)
+
+    def set_onboarding_step(self, step: int) -> User:
+        user = self.get_user()
+        user.onboarding_step = step
+        return self._save(user)
+
+    # ------------------------------------------------------------------ profile
+    def get_profile(self) -> UserProfile | None:
+        stmt = select(UserProfile).where(UserProfile.user_id == self.user_id)
+        return self.session.exec(stmt).first()
+
+    def upsert_profile(self, **fields: Any) -> UserProfile:
+        profile = self.get_profile() or UserProfile(user_id=self.user_id)
+        allowed = set(UserProfile.model_fields) - {"id", "user_id", "updated_at"}
+        for key, value in fields.items():
+            if key not in allowed:
+                raise ValueError(f"unknown profile field: {key}")
+            setattr(profile, key, value)
+        profile.updated_at = utcnow()
+        return self._save(profile)
+
+    # ------------------------------------------------------------------- fronts
+    def list_fronts(self) -> list[ActiveFront]:
+        stmt = (
+            select(ActiveFront)
+            .where(ActiveFront.user_id == self.user_id)
+            .order_by(col(ActiveFront.name_key))
+        )
+        return list(self.session.exec(stmt).all())
+
+    def get_front(self, front_id: str) -> ActiveFront | None:
+        return self._owned(ActiveFront, front_id)
+
+    def find_front(self, name: str) -> ActiveFront | None:
+        stmt = select(ActiveFront).where(
+            ActiveFront.user_id == self.user_id, ActiveFront.name_key == front_key(name)
+        )
+        return self.session.exec(stmt).first()
+
+    def upsert_front(
+        self,
+        name: str,
+        *,
+        status: str | None = None,
+        weight: FrontWeight | None = None,
+        next_milestone: str | None = None,
+        notes: str | None = None,
+    ) -> ActiveFront:
+        clean_name = " ".join(name.split())
+        if not clean_name:
+            raise ValueError("front name is required")
+        front = self.find_front(clean_name) or ActiveFront(
+            user_id=self.user_id, name=clean_name, name_key=front_key(clean_name)
+        )
+        if status is not None:
+            front.status = status
+        if weight is not None:
+            front.weight = weight
+        if next_milestone is not None:
+            front.next_milestone = next_milestone
+        if notes is not None:
+            front.notes = notes
+        front.updated_at = utcnow()
+        return self._save(front)
+
+    def delete_fronts(self) -> None:
+        for front in self.list_fronts():
+            self.session.delete(front)
+        self.session.commit()
+
+    # --------------------------------------------------------------------- logs
+    def add_log(self, role: str, content: str, *, node: str | None = None) -> ConversationLog:
+        return self._save(
+            ConversationLog(user_id=self.user_id, role=role, content=content, node=node)
+        )
+
+    def recent_logs(self, limit: int) -> list[ConversationLog]:
+        stmt = (
+            select(ConversationLog)
+            .where(ConversationLog.user_id == self.user_id)
+            .order_by(col(ConversationLog.id).desc())
+            .limit(limit)
+        )
+        return list(reversed(self.session.exec(stmt).all()))
+
+    # ---------------------------------------------------------------- chronicle
+    def create_proposal(
+        self,
+        *,
+        category: ChronicleCategory,
+        title: str,
+        summary: str,
+        learning: str = "",
+        criterion: str = "",
+        person: str | None = None,
+        period: str = "",
+    ) -> ChronicleProposal:
+        return self._save(
+            ChronicleProposal(
+                user_id=self.user_id,
+                category=category,
+                title=title,
+                summary=summary,
+                learning=learning,
+                criterion=criterion,
+                person=person,
+                period=period or utcnow().strftime("%Y-%m"),
+            )
+        )
+
+    def get_proposal(self, proposal_id: str) -> ChronicleProposal | None:
+        return self._owned(ChronicleProposal, proposal_id)
+
+    def pending_proposals(self) -> list[ChronicleProposal]:
+        stmt = select(ChronicleProposal).where(
+            ChronicleProposal.user_id == self.user_id,
+            ChronicleProposal.status == ProposalStatus.PENDING,
+        )
+        return list(self.session.exec(stmt).all())
+
+    def _pending_or_raise(self, proposal_id: str) -> ChronicleProposal:
+        proposal = self.get_proposal(proposal_id)
+        if proposal is None:
+            raise NotFoundError("proposal")
+        if proposal.status != ProposalStatus.PENDING:
+            raise ValueError(f"proposal already {proposal.status.value}")
+        return proposal
+
+    def approve_proposal(self, proposal_id: str) -> ChronicleEntry:
+        proposal = self._pending_or_raise(proposal_id)
+        proposal.status = ProposalStatus.APPROVED
+        proposal.resolved_at = utcnow()
+        entry = ChronicleEntry(
+            user_id=self.user_id,
+            category=proposal.category,
+            period=proposal.period,
+            title=proposal.title,
+            summary=proposal.summary,
+            learning=proposal.learning,
+            criterion=proposal.criterion,
+            person=proposal.person,
+            source="conversation",
+            proposal_id=proposal.id,
+        )
+        self.session.add(proposal)
+        self.session.add(entry)
+        self.session.commit()
+        self.session.refresh(entry)
+        return entry
+
+    def discard_proposal(self, proposal_id: str) -> ChronicleProposal:
+        proposal = self._pending_or_raise(proposal_id)
+        proposal.status = ProposalStatus.DISCARDED
+        proposal.resolved_at = utcnow()
+        return self._save(proposal)
+
+    def import_chronicle_entry(
+        self,
+        *,
+        category: ChronicleCategory,
+        title: str,
+        summary: str,
+        criterion: str = "",
+        learning: str = "",
+        person: str | None = None,
+        period: str = "",
+    ) -> ChronicleEntry:
+        """Explicit import of the user's own profile file (user-initiated approval)."""
+        return self._save(
+            ChronicleEntry(
+                user_id=self.user_id,
+                category=category,
+                title=title,
+                summary=summary,
+                criterion=criterion,
+                learning=learning,
+                person=person,
+                period=period,
+                source="import",
+            )
+        )
+
+    def list_chronicle(self, category: ChronicleCategory | None = None) -> list[ChronicleEntry]:
+        stmt = select(ChronicleEntry).where(ChronicleEntry.user_id == self.user_id)
+        if category is not None:
+            stmt = stmt.where(ChronicleEntry.category == category)
+        return list(self.session.exec(stmt.order_by(col(ChronicleEntry.created_at))).all())
+
+    def delete_imported_chronicle(self) -> None:
+        stmt = select(ChronicleEntry).where(
+            ChronicleEntry.user_id == self.user_id, ChronicleEntry.source == "import"
+        )
+        for entry in self.session.exec(stmt).all():
+            self.session.delete(entry)
+        self.session.commit()
+
+    # ---------------------------------------------------------------- reminders
+    def create_reminder(
+        self,
+        *,
+        task: str,
+        due_at: datetime | None,
+        notify_at: datetime | None,
+        status: ReminderStatus = ReminderStatus.PENDING,
+    ) -> Reminder:
+        return self._save(
+            Reminder(
+                user_id=self.user_id,
+                task=task,
+                due_at=ensure_utc(due_at) if due_at else None,
+                notify_at=ensure_utc(notify_at) if notify_at else None,
+                status=status,
+            )
+        )
+
+    def get_reminder(self, reminder_id: str) -> Reminder | None:
+        return self._owned(Reminder, reminder_id)
+
+    def list_reminders(self, statuses: Sequence[ReminderStatus] | None = None) -> list[Reminder]:
+        stmt = select(Reminder).where(Reminder.user_id == self.user_id)
+        if statuses:
+            stmt = stmt.where(col(Reminder.status).in_(list(statuses)))
+        return list(self.session.exec(stmt.order_by(col(Reminder.created_at))).all())
+
+    def save_reminder(self, reminder: Reminder) -> Reminder:
+        if reminder.user_id != self.user_id:
+            raise NotFoundError("reminder")
+        return self._save(reminder)
