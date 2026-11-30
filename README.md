@@ -34,9 +34,9 @@ without flattering you.
 | 🤝 | **Case B — personal conflicts.** Separates facts from interpretation, detects your habitual response bias, proposes a calm and firm boundary. | ✅ |
 | 📓 | **Evolving chronicle.** `/bitacora` drafts a key decision or people dynamic from the recent conversation; **nothing is saved without your explicit `Guardar`** (button or text), and a closed topic only gets a suggestion. | ✅ |
 | 🧠 | **Living memory.** Tell it that a front started, changed or closed and it updates your active fronts, with a plain summary of exactly what changed. | ✅ |
-| ⏰ | **Reminders that never fail silently.** "Recuérdame X el martes a las 10" → stored locally, retried, caught up after downtime. | 🚧 Phase 6 |
-| 📊 | **Weekly digest** of active fronts and pending decisions. | 🚧 Phase 6 |
-| 🔀 | **Deterministic orchestrator.** Commands (`/perfil`, `/frentes`, `/bitacora`, `/recordatorios`, `/ayuda`, `/saltar`), buttons and conversation states are routed without the LLM; only free text is classified, and each specialist gets a **minimal, whitelisted context**. | ✅ |
+| ⏰ | **Reminders that never fail silently.** "Recuérdame X el martes a las 10" → asks for a missing date or time, notifies 1 hour before by default, refuses past dates and echoes the date in Spanish. Stored locally, sent once (conditional claims), retried with exponential backoff, caught up after downtime "(con retraso)". `/recordatorios` lists them, `/cancelar <n>` cancels one. | ✅ |
+| 📊 | **Weekly digest** (configurable cron): active fronts by weight, pending chronicle proposals, reminders for the next 7 days and any reminder that could not be delivered. Deterministic template, sent once per week. | ✅ |
+| 🔀 | **Deterministic orchestrator.** Commands (`/perfil`, `/frentes`, `/bitacora`, `/recordatorios`, `/cancelar`, `/ayuda`, `/saltar`), buttons and conversation states are routed without the LLM; only free text is classified, and each specialist gets a **minimal, whitelisted context**. | ✅ |
 | 🧑‍💼 | **Progressive onboarding:** a 4-question interview (role, active fronts, life priorities, cognitive style) or import of your own Markdown profile. | ✅ |
 | 🛡️ | **Auditor gate.** Every LLM reply passes deterministic checks (block shape, real fronts, no prompt leakage) and an LLM review of tone, grounding and injection obedience, with up to 2 retries and a safe fallback. | ✅ |
 | 🔐 | **Security first:** webhook secret, chat whitelist, tenant isolation, prompt-injection fencing, sanitized logs. | ✅ |
@@ -57,16 +57,15 @@ flowchart LR
         O --> R[reminder]
         L --> A[auditor]
         P --> A
-        M --> A
-        R --> A
         A -. "REJECTED (max 2 retries)" .-> L
         A -.-> P
     end
 
     G <--> DB[(SQLite<br/>local)]
     G <-. minimal context .-> LLM[☁️ LLM<br/>Claude / Gemini / OpenAI /<br/>OpenRouter / Ollama]
-    SCH[APScheduler] --> DB
-    API -- reply / reminders / digest --> N8N
+    SCH[APScheduler<br/>reminder poll + weekly digest] <--> DB
+    SCH -- reminders / digest --> N8N
+    API -- replies --> N8N
 ```
 
 ### 🔒 What stays local, what goes to the cloud
@@ -103,7 +102,10 @@ src/personal_sparring/
 ├── graph/          # 6-node StateGraph: routing.py (deterministic rules + intent), context.py
 │                   # (minimal per-case context), nodes.py, replies.py (deterministic texts
 │                   # and Case A/B rendering), schemas.py (LLM contracts), onboarding.py,
-│                   # audit.py (auditor checks), prompts.py (fencing)
+│                   # audit.py (auditor checks), prompts.py (fencing), memoria.py,
+│                   # reminders.py (reminder extraction + deterministic validation)
+├── scheduler/      # dates.py (Spanish dates, DST-safe), reminders.py (dispatcher with
+│                   # backoff), digest.py (weekly digest), jobs.py (APScheduler wiring)
 ├── llm/            # provider-agnostic LLM port + LiteLLM adapter
 ├── domain/         # SQLModel tables, enums, clock
 ├── persistence/    # tenant-scoped repositories (always filtered by user_id)
@@ -124,7 +126,7 @@ docs/               # configuration, profile template (docs/private/ is git-igno
 - [x] **Phase 3** — Orchestrator: deterministic routing, LLM intent classification, minimal per-case context, 6-node graph
 - [x] **Phase 4** — Case A / Case B specialists, onboarding interview, auditor with retries
 - [x] **Phase 5** — Memory: chronicle proposals with explicit confirmation, front changes from conversation
-- [ ] **Phase 6** — Reminders engine & weekly digest
+- [x] **Phase 6** — Reminders engine (extraction, dispatcher with backoff and catch-up) & weekly digest
 - [ ] **Phase 7** — Deployment & real-usage test
 
 ## 🧪 Engineering method
