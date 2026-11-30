@@ -27,7 +27,7 @@ from personal_sparring.domain.models import (
     FrontWeight,
     ProposalStatus,
 )
-from personal_sparring.graph import replies
+from personal_sparring.graph import audit, replies
 from personal_sparring.graph.context import (
     FRONT_FIELD_MAX_CHARS,
     CaseContext,
@@ -37,6 +37,7 @@ from personal_sparring.graph.context import (
 from personal_sparring.graph.prompts import (
     CHRONICLE_DRAFT_SYSTEM_PROMPT,
     FRONT_CHANGES_SYSTEM_PROMPT,
+    neutralize_tags,
 )
 from personal_sparring.graph.routing import structured_or_none
 from personal_sparring.graph.schemas import ChronicleDraft, FrontChange, ProfileUpdate
@@ -92,7 +93,23 @@ def draft(llm: LLMClient, context: CaseContext, text: str) -> ChronicleDraft | N
         raise  # no provider configured: the runner answers with its notice
     except LLMError:
         return None
-    return answer
+    return checked_draft(answer) if answer is not None else None
+
+
+_DRAFT_TEXT_FIELDS = ("title", "summary", "learning", "criterion", "person")
+
+
+def checked_draft(answer: ChronicleDraft) -> ChronicleDraft | None:
+    """Deterministic gate for the (unaudited) draft, which may become stored content:
+    fence tags are neutralized, and a draft that quotes the system prompts is refused."""
+    cleaned = {
+        name: neutralize_tags(value)
+        for name in _DRAFT_TEXT_FIELDS
+        if (value := getattr(answer, name)) is not None
+    }
+    if any(audit.has_leakage(value) for value in cleaned.values()):
+        return None
+    return answer.model_copy(update=cleaned)
 
 
 def has_conversation(context: CaseContext) -> bool:
