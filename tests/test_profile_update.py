@@ -213,3 +213,64 @@ def test_changes_only_touch_the_users_own_fronts(make):
     assert fronts(h, alice) == {}
     assert fronts(h, bob)["Alfa"][:2] == (FrontWeight.HIGH, "STATUS-MARK")
     assert "memoria" in h.llm.purposes()  # the change set was asked for
+
+
+# ------------------------------------------------------------- review fixes (L14)
+@pytest.mark.parametrize("action", ["change", "add"])
+def test_unknown_weight_never_overwrites_an_existing_front(make, action):
+    h, user_id, out = run(make, {"action": action, "name": "Alfa", "weight": "unknown"})
+    assert fronts(h, user_id)["Alfa"][0] == FrontWeight.HIGH
+    assert out.reply == NO_PROFILE_CHANGES_REPLY
+    assert "memoria" in h.llm.purposes()
+
+
+def test_unknown_weight_with_other_fields_keeps_the_recorded_weight(make):
+    h, user_id, _out = run(
+        make, {"action": "change", "name": "Alfa", "weight": "unknown", "status": "en pausa"}
+    )
+    assert fronts(h, user_id)["Alfa"][:2] == (FrontWeight.HIGH, "en pausa")
+
+
+def test_new_front_with_unknown_weight_is_stored_as_unknown(make):
+    h, user_id, _out = run(make, {"action": "add", "name": "Beta", "weight": "unknown"})
+    assert fronts(h, user_id)["Beta"][0] == FrontWeight.UNKNOWN
+
+
+LONG_NAME = "Proyecto de transformación " + "x" * 80  # longer than the 80-char cap
+
+
+def run_with_long_front(make, *changes):
+    h = make({"intent": [intent("memoria")], "memoria": [profile_update(*changes)]})
+    user_id = h.user()
+    with Session(h.engine) as session:
+        h.repo(session, user_id).upsert_front(LONG_NAME, weight=FrontWeight.HIGH, status="s")
+    return h, user_id, h.turn(user_id, "novedades")
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (
+            {"action": "change", "name": LONG_NAME, "status": "en pausa"},
+            (FrontWeight.HIGH, "en pausa"),
+        ),
+        ({"action": "release", "name": LONG_NAME}, (FrontWeight.RELEASED, "s")),
+        (
+            {"action": "add", "name": LONG_NAME, "status": "en pausa"},
+            (FrontWeight.HIGH, "en pausa"),
+        ),
+    ],
+    ids=["change", "release", "add-existing"],
+)
+def test_long_existing_front_names_are_matched_in_full(make, change, expected):
+    h, user_id, _out = run_with_long_front(make, change)
+    assert set(fronts(h, user_id)) == {LONG_NAME}  # no truncated duplicate
+    assert fronts(h, user_id)[LONG_NAME][:2] == expected
+
+
+def test_a_new_long_front_name_is_truncated_only_when_created(make):
+    h, user_id, _out = run_with_long_front(make, {"action": "add", "name": "Otro " + "y" * 120})
+    names = set(fronts(h, user_id))
+    assert LONG_NAME in names and len(names) == 2
+    [created] = names - {LONG_NAME}
+    assert created.startswith("Otro ") and len(created) == 80

@@ -87,11 +87,12 @@ def draft(llm: LLMClient, context: CaseContext, text: str) -> ChronicleDraft | N
     then: no repair is attempted against a provider that is down)."""
     messages = context.to_messages(CHRONICLE_DRAFT_SYSTEM_PROMPT, text)
     try:
-        return structured_or_none(llm, messages, ChronicleDraft, purpose="memoria")
+        answer = structured_or_none(llm, messages, ChronicleDraft, purpose="memoria")
     except LLMUnavailableError:
         raise  # no provider configured: the runner answers with its notice
     except LLMError:
         return None
+    return answer
 
 
 def has_conversation(context: CaseContext) -> bool:
@@ -211,12 +212,16 @@ def apply_change(repo: TenantRepository, change: FrontChange) -> tuple[str, Acti
     """Apply one change through `upsert_front`; None when it changes nothing.
 
     `change` and `release` only touch fronts the user already has (tenant-scoped lookup);
-    `add` of an existing front behaves like `change`.
+    `add` of an existing front behaves like `change`. Lookup uses the full name (the
+    length cap only applies to a new front), and an "unknown" weight only describes a
+    new front: it never overwrites a recorded weight.
     """
-    name = truncate(" ".join(change.name.split()), FRONT_NAME_MAX_CHARS)
+    name = " ".join(change.name.split())
     existing = repo.find_front(name)
     status, milestone = _field(change.status), _field(change.next_milestone)
     weight = FrontWeight(change.weight) if change.weight else None
+    if weight == FrontWeight.UNKNOWN:
+        weight = None
     if change.action == "release" or weight == FrontWeight.RELEASED:
         if existing is None:
             return None
@@ -228,7 +233,10 @@ def apply_change(repo: TenantRepository, change: FrontChange) -> tuple[str, Acti
         if change.action != "add":
             return None
         front = repo.upsert_front(
-            name, weight=weight or FrontWeight.UNKNOWN, status=status, next_milestone=milestone
+            truncate(name, FRONT_NAME_MAX_CHARS),
+            weight=weight or FrontWeight.UNKNOWN,
+            status=status,
+            next_milestone=milestone,
         )
         return replies.FRONT_ADDED, front
     if weight is None and status is None and milestone is None:
