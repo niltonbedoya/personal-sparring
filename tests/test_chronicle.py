@@ -22,6 +22,7 @@ from personal_sparring.domain.models import (
     ConversationState,
     FrontWeight,
     ProposalStatus,
+    ReminderStatus,
 )
 from personal_sparring.graph.builder import NOT_CONFIGURED_REPLY
 from personal_sparring.graph.replies import (
@@ -497,3 +498,101 @@ def test_a_press_that_loses_the_race_gets_the_already_resolved_notice(
     assert out.reply == CHRONICLE_ALREADY_SAVED_REPLY
     assert len(entries(h, user_id)) == 1
     assert status_of(h, user_id, proposal_id) == ProposalStatus.APPROVED
+
+
+# ------------------------------- text confirmation only right after the proposal (L14)
+def awaiting_after_bitacora(make, extra_script: dict | None = None):
+    script = {"memoria": [chronicle_draft()], **(extra_script or {})}
+    h = make(script)
+    user_id = h.user()
+    seed_conversation(h, user_id)
+    h.turn(user_id, "/bitacora")
+    [proposal] = proposals(h, user_id)
+    assert h.state_of(user_id) == ConversationState.AWAITING_CHRONICLE
+    return h, user_id, proposal.id
+
+
+def assert_untouched_then_button_saves(h, user_id: str, proposal_id: str) -> None:
+    assert all_entries(h) == []
+    assert status_of(h, user_id, proposal_id) == ProposalStatus.PENDING
+    assert h.state_of(user_id) == ConversationState.ACTIVE
+    out = h.turn(user_id, callback_data=f"chronicle:save:{proposal_id}")
+    assert out.reply == CHRONICLE_SAVED_REPLY
+    assert [e.proposal_id for e in entries(h, user_id)] == [proposal_id]
+
+
+@pytest.mark.parametrize("word", ["Sí", "Ok", "Vale", "No"])
+def test_yes_or_no_after_an_intervening_turn_is_ordinary_text(make, word):
+    """Repro of the review blocker: the "Sí" answers a Case A question, not the proposal."""
+    h, user_id, proposal_id = awaiting_after_bitacora(
+        make,
+        {
+            "intent": [intent("laboral"), intent("general")],
+            "laboral": [case_a()],
+            "personal": ["Respuesta general"],
+            "auditor": lambda _messages: approved(),
+        },
+    )
+    h.turn(user_id, "Me ofrecen otro proyecto, ¿lo acepto?")
+    assert h.state_of(user_id) == ConversationState.ACTIVE  # left awaiting right away
+    out = h.turn(user_id, word)
+    assert out.reply == "Respuesta general"
+    assert h.llm.purposes()[-3:] == ["intent", "personal", "auditor"]
+    assert_untouched_then_button_saves(h, user_id, proposal_id)
+
+
+@pytest.mark.parametrize(
+    ("text", "callback"),
+    [("/ayuda", None), ("/perfil", None), ("/recordatorios", None), ("", "unknown:action")],
+)
+def test_any_other_command_or_callback_ends_text_confirmation(make, text, callback):
+    h, user_id, proposal_id = awaiting_after_bitacora(
+        make,
+        {
+            "intent": [intent("general")],
+            "personal": ["Respuesta general"],
+            "auditor": [approved()],
+        },
+    )
+    h.turn(user_id, text, callback_data=callback)
+    assert h.state_of(user_id) == ConversationState.ACTIVE
+    assert h.turn(user_id, "sí").reply == "Respuesta general"
+    assert_untouched_then_button_saves(h, user_id, proposal_id)
+
+
+def test_reminder_route_ends_text_confirmation(make):
+    h, user_id, proposal_id = awaiting_after_bitacora(make)
+    with Session(h.engine) as session:
+        h.repo(session, user_id).create_reminder(
+            task="llamar", due_at=None, notify_at=None, status=ReminderStatus.AWAITING_TIME
+        )
+    h.turn(user_id, "el martes")
+    assert h.state_of(user_id) == ConversationState.ACTIVE
+    h.turn(user_id, "sí")  # still the reminder route (rule 5): never a confirmation
+    assert_untouched_then_button_saves(h, user_id, proposal_id)
+
+
+def test_failed_bitacora_while_awaiting_ends_text_confirmation(make):
+    h, user_id, proposal_id = awaiting_after_bitacora(make)
+    h.llm.script["memoria"] = ["no es json", "no es json"]
+    assert h.turn(user_id, "/bitacora").reply == CHRONICLE_DRAFT_FAILED_REPLY
+    h.llm.script.update(
+        {"intent": [intent("general")], "personal": ["Respuesta general"], "auditor": [approved()]}
+    )
+    assert h.turn(user_id, "sí").reply == "Respuesta general"
+    assert_untouched_then_button_saves(h, user_id, proposal_id)
+
+
+@pytest.mark.parametrize(
+    ("word", "reply", "status"),
+    [
+        ("sí", CHRONICLE_SAVED_REPLY, ProposalStatus.APPROVED),
+        ("no", CHRONICLE_DISCARDED_REPLY, ProposalStatus.DISCARDED),
+    ],
+)
+def test_yes_or_no_right_after_the_proposal_still_resolves_it(make, word, reply, status):
+    h, user_id, proposal_id = awaiting_after_bitacora(make)
+    assert h.turn(user_id, word).reply == reply
+    assert status_of(h, user_id, proposal_id) == status
+    assert len(entries(h, user_id)) == (1 if status == ProposalStatus.APPROVED else 0)
+    assert h.state_of(user_id) == ConversationState.ACTIVE

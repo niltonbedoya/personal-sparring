@@ -54,6 +54,11 @@ CASE_A = audit.CASE_A
 CASE_B = audit.CASE_B
 GENERAL = audit.GENERAL
 END_ROUTE = "end"
+# Turns that keep `esperando_confirmacion_bitacora`: the text confirmation itself and the
+# chronicle buttons (an invalid button press changes nothing, state included).
+_CONFIRMATION_ACTIONS = frozenset(
+    {Action.CHRONICLE_APPROVE, Action.CHRONICLE_DISCARD, Action.CHRONICLE_CALLBACK}
+)
 
 NodeFn = Callable[[TurnState], TurnState]
 
@@ -116,6 +121,13 @@ class Nodes:
             state=user_state,
             has_awaiting_time_reminder=awaiting_time,
         )
+        if user_state == ConversationState.AWAITING_CHRONICLE and decision.action not in (
+            _CONFIRMATION_ACTIONS
+        ):
+            # S8: a yes/no word confirms a proposal only on the turn right after it. Any
+            # other turn ends that window first; the proposal stays pending for its buttons.
+            with self.deps.session_factory() as session:
+                TenantRepository(session, state["user_id"]).set_state(ConversationState.ACTIVE)
         update: TurnState = {"intent": None, "topic_closed": False, "needs_audit": False}
         if decision.target is Target.CLASSIFY:
             classification = classify_intent(self.deps.llm, text)
