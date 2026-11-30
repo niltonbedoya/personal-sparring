@@ -127,14 +127,17 @@ def reminder_extraction(
     has_time: bool | None = None,
     notify_local: str | None = None,
     notify_offset_minutes: int | None = None,
+    new_task: bool | None = None,
 ) -> str:
-    data = {
+    data: dict[str, Any] = {
         "task": task,
         "due_local": due_local,
         "has_time": has_time if has_time is not None else bool(due_local and "T" in due_local),
         "notify_local": notify_local,
         "notify_offset_minutes": notify_offset_minutes,
     }
+    if new_task is not None:
+        data["new_task"] = new_task
     return json.dumps(data, ensure_ascii=False)
 
 

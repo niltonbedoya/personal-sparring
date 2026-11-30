@@ -137,6 +137,9 @@ class ReminderFlow:
         extraction = self._extract(text, {})
         if extraction is None:
             return replies.REMINDER_REPHRASE_REPLY
+        return self._new_request(extraction)
+
+    def _new_request(self, extraction: ReminderExtraction) -> str:
         task = clean_task(extraction.task)
         if not task:
             return replies.REMINDER_REPHRASE_REPLY
@@ -185,6 +188,8 @@ class ReminderFlow:
         extraction = self._extract(text, extra)
         if extraction is None:
             return replies.REMINDER_REPHRASE_REPLY
+        if extraction.new_task:
+            return self._replace_awaiting(reminder.id, task, extraction, zone)
         try:
             result = plan(extraction, zone=zone, now=self.now, known_day=known_day)
         except (InvalidExtraction, OverflowError):
@@ -212,6 +217,25 @@ class ReminderFlow:
             if result.kind == "past":
                 return replies.REMINDER_PAST.format(when=result.when, task=task)
             return self._ask_reply(task, result, zone)
+
+    def _replace_awaiting(
+        self, awaiting_id: str, old_task: str, extraction: ReminderExtraction, zone: ZoneInfo
+    ) -> str:
+        """The message is a different reminder request, not the answer: drop the awaiting
+        reminder and handle the new one, saying so. Unusable output changes nothing."""
+        if not clean_task(extraction.task):
+            return replies.REMINDER_REPHRASE_REPLY
+        try:
+            plan(extraction, zone=zone, now=self.now)
+        except (InvalidExtraction, OverflowError):
+            return replies.REMINDER_REPHRASE_REPLY
+        with self.session_factory() as session:
+            repo = TenantRepository(session, self.user_id)
+            reminder = repo.get_reminder(awaiting_id)
+            if reminder is not None and reminder.status == ReminderStatus.AWAITING_TIME:
+                self._close(repo, reminder, ReminderStatus.CANCELLED)
+        superseded = replies.REMINDER_SUPERSEDED.format(task=old_task)
+        return f"{superseded}\n{self._new_request(extraction)}"
 
     # -------------------------------------------------------- /recordatorios, /cancelar
     def list_pending(self) -> str:

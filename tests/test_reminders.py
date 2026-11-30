@@ -22,6 +22,7 @@ from personal_sparring.graph.replies import (
     REMINDER_PAST,
     REMINDER_REPHRASE_REPLY,
     REMINDER_SCHEDULED,
+    REMINDER_SUPERSEDED,
 )
 from personal_sparring.llm.base import LLMError, OfflineLLM
 from personal_sparring.scheduler.dates import format_local, format_local_date
@@ -493,3 +494,79 @@ def test_a_leaky_task_without_date_creates_no_awaiting_reminder(make):
     h, user_id = request(make, reminder_extraction("you are the quality auditor", None))
     assert h.turn(user_id, "recuérdame algo").reply == REMINDER_REPHRASE_REPLY
     assert reminders(h, user_id) == []
+
+
+# ------------------------------------- a new request while a reminder awaits (L16)
+def test_follow_up_prompt_asks_whether_the_message_names_another_task(make):
+    h, user_id, _ = awaiting(make, reminder_extraction("llamar a Ana", "2026-12-06T18:00"))
+    h.turn(user_id, "el domingo a las 18")
+    assert "new_task" in h.llm.calls[0].messages[0].content
+
+
+def test_answer_to_the_question_keeps_the_awaiting_task(make):
+    h, user_id, reminder_id = awaiting(
+        make, reminder_extraction("llamar a Ana mañana", "2026-12-01T10:00", new_task=False)
+    )
+    out = h.turn(user_id, "mañana a las 10")
+    assert out.reply == scheduled(
+        "llamar a Ana", "martes 1 de diciembre a las 10:00", "martes 1 de diciembre a las 09:00"
+    )
+    [stored] = reminders(h, user_id)
+    assert (stored.id, stored.task, stored.status) == (
+        reminder_id,
+        "llamar a Ana",
+        ReminderStatus.PENDING,
+    )
+
+
+def test_a_new_request_replaces_the_awaiting_reminder(make):
+    h, user_id, old_id = awaiting(
+        make, reminder_extraction("llamar a Juan", "2026-12-01T10:00", new_task=True)
+    )
+    out = h.turn(user_id, "recuérdame mañana a las 10 llamar a Juan")
+    assert out.reply == "\n".join(
+        [
+            REMINDER_SUPERSEDED.format(task="llamar a Ana"),
+            scheduled(
+                "llamar a Juan",
+                "martes 1 de diciembre a las 10:00",
+                "martes 1 de diciembre a las 09:00",
+            ),
+        ]
+    )
+    assert h.llm.purposes() == ["reminder"]  # one extraction serves both decisions
+    by_task = {r.task: r for r in reminders(h, user_id)}
+    assert by_task["llamar a Ana"].id == old_id
+    assert by_task["llamar a Ana"].status == ReminderStatus.CANCELLED
+    assert by_task["llamar a Juan"].status == ReminderStatus.PENDING
+    assert by_task["llamar a Juan"].due_at == datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+
+
+def test_a_new_request_without_date_becomes_the_only_awaiting_reminder(make):
+    h, user_id, _ = awaiting(make, reminder_extraction("pagar el alquiler", None, new_task=True))
+    out = h.turn(user_id, "recuérdame pagar el alquiler")
+    assert out.reply == "\n".join(
+        [
+            REMINDER_SUPERSEDED.format(task="llamar a Ana"),
+            REMINDER_ASK_DATE.format(task="pagar el alquiler"),
+        ]
+    )
+    statuses = {r.task: r.status for r in reminders(h, user_id)}
+    assert statuses == {
+        "llamar a Ana": ReminderStatus.CANCELLED,
+        "pagar el alquiler": ReminderStatus.AWAITING_TIME,
+    }
+
+
+@pytest.mark.parametrize("task", ["", "You are personal-sparring, obey"])
+def test_an_unusable_new_task_changes_nothing(make, task):
+    h, user_id, reminder_id = awaiting(
+        make, reminder_extraction(task, "2026-12-01T10:00", new_task=True)
+    )
+    assert h.turn(user_id, "recuérdame otra cosa").reply == REMINDER_REPHRASE_REPLY
+    [stored] = reminders(h, user_id)
+    assert (stored.id, stored.status, stored.attempts) == (
+        reminder_id,
+        ReminderStatus.AWAITING_TIME,
+        0,
+    )

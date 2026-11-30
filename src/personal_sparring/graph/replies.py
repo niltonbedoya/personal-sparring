@@ -73,6 +73,7 @@ REMINDER_REPHRASE_REPLY = (
 )
 REMINDER_GIVEN_UP = "⏰ Dejo «{task}» sin programar. Cuando tengas la fecha, vuelve a pedírmelo."
 REMINDER_DROPPED = "🗑️ Vale, no programo «{task}»."
+REMINDER_SUPERSEDED = "🗑️ Dejo «{task}» sin programar y paso a tu nuevo recordatorio."
 REMINDERS_EMPTY_REPLY = "⏰ No tienes recordatorios pendientes."
 REMINDERS_LIST_HEADER = "⏰ Tus recordatorios pendientes:"
 REMINDERS_LIST_ITEM = "{n}. «{task}» — {due} (aviso: {notify})"

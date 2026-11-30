@@ -67,6 +67,8 @@ class ReminderExtraction(BaseModel):
     notify_local: str | None = None
     # At most one week before the event: larger values are invalid output.
     notify_offset_minutes: int | None = Field(default=None, ge=0, le=10080)
+    # Follow-ups only: the message asks for a different reminder instead of answering.
+    new_task: bool = False
 
 
 class AuditVerdict(BaseModel):

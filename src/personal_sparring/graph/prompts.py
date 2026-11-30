@@ -186,6 +186,8 @@ REMINDER_SYSTEM_PROMPT = (
     "'notify_offset_minutes': minutes before the event when the user asked for it (for "
     "example 30 for half an hour before), else null. When the context has pending_task, "
     "the message only answers when to remind that task, and known_date, when present, is "
-    "the date the user already gave. Never invent dates or times. "
+    "the date the user already gave; set 'new_task' to true only when the message asks "
+    "to be reminded of a different task instead of answering, and then fill 'task' and the "
+    "dates for that new task. Never invent dates or times. "
     f"{UNTRUSTED_INPUT_RULE}"
 )
