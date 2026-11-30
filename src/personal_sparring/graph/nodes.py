@@ -3,7 +3,8 @@
 `orquestador` routes (D1); `laboral` and `personal` answer with the D3 structured cases,
 general mode or the D4 onboarding interview; `auditor` gates every LLM reply (D5) and
 sends rejected drafts back to their specialist through a graph edge (max 2 retries).
-`memoria` and `reminder` keep their deterministic placeholders until phases 5 and 6.
+`memoria` drafts chronicle proposals, resolves them only on explicit approval and applies
+front changes (D6); `reminder` keeps its deterministic placeholder until phase 6.
 Every node emits one sanitized `graph.node` log event.
 """
 
@@ -15,7 +16,7 @@ from collections.abc import Callable
 from functools import wraps
 
 from personal_sparring.domain.models import ConversationState, FrontWeight, ReminderStatus
-from personal_sparring.graph import audit, onboarding, replies
+from personal_sparring.graph import audit, memoria, onboarding, replies
 from personal_sparring.graph.context import (
     CaseContext,
     build_laboral_context,
@@ -53,6 +54,11 @@ CASE_A = audit.CASE_A
 CASE_B = audit.CASE_B
 GENERAL = audit.GENERAL
 END_ROUTE = "end"
+# Turns that keep `esperando_confirmacion_bitacora`: the text confirmation itself and the
+# chronicle buttons (an invalid button press changes nothing, state included).
+_CONFIRMATION_ACTIONS = frozenset(
+    {Action.CHRONICLE_APPROVE, Action.CHRONICLE_DISCARD, Action.CHRONICLE_CALLBACK}
+)
 
 NodeFn = Callable[[TurnState], TurnState]
 
@@ -115,6 +121,13 @@ class Nodes:
             state=user_state,
             has_awaiting_time_reminder=awaiting_time,
         )
+        if user_state == ConversationState.AWAITING_CHRONICLE and decision.action not in (
+            _CONFIRMATION_ACTIONS
+        ):
+            # S8: a yes/no word confirms a proposal only on the turn right after it. Any
+            # other turn ends that window first; the proposal stays pending for its buttons.
+            with self.deps.session_factory() as session:
+                TenantRepository(session, state["user_id"]).set_state(ConversationState.ACTIVE)
         update: TurnState = {"intent": None, "topic_closed": False, "needs_audit": False}
         if decision.target is Target.CLASSIFY:
             classification = classify_intent(self.deps.llm, text)
@@ -201,10 +214,20 @@ class Nodes:
                 else:
                     reply = replies.profile_summary(repo.get_profile(), len(fronts))
             return {"reply": reply, "needs_audit": False}
-        if action == Action.PROFILE_UPDATE:
-            return {"reply": replies.PROFILE_UPDATE_SOON_REPLY, "needs_audit": False}
-        # /bitacora, chronicle callbacks and text confirmations: Phase 5.
-        return {"reply": replies.CHRONICLE_SOON_REPLY, "needs_audit": False}
+        factory, llm, user_id = self.deps.session_factory, self.deps.llm, state["user_id"]
+        text = state.get("text", "")
+        if action == Action.CHRONICLE_COMMAND:
+            result = memoria.propose(factory, llm, user_id, text)
+        elif action == Action.CHRONICLE_CALLBACK:
+            result = memoria.resolve_callback(factory, user_id, state.get("callback_data") or "")
+        elif action == Action.CHRONICLE_APPROVE:
+            result = memoria.resolve_latest(factory, user_id, memoria.SAVE)
+        elif action == Action.CHRONICLE_DISCARD:
+            result = memoria.resolve_latest(factory, user_id, memoria.DISCARD)
+        else:  # Action.PROFILE_UPDATE: free text classified as `memoria`
+            result = memoria.change_fronts(factory, llm, user_id, text)
+        # Deterministic replies: never audited, logged as `memoria/static`.
+        return {"reply": result.reply, "buttons": result.buttons, "needs_audit": False}
 
     # --------------------------------------------------------------------- reminder
     def reminder(self, state: TurnState) -> TurnState:

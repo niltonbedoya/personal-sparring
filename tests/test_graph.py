@@ -9,7 +9,6 @@ from personal_sparring.domain.models import (
     ChronicleCategory,
     ConversationState,
     FrontWeight,
-    ProposalStatus,
     ReminderStatus,
 )
 from personal_sparring.graph.builder import (
@@ -19,18 +18,27 @@ from personal_sparring.graph.builder import (
 )
 from personal_sparring.graph.replies import (
     ACTIVE_GREETING_REPLY,
-    CHRONICLE_SOON_REPLY,
+    CHRONICLE_NOT_ENOUGH_REPLY,
+    CHRONICLE_NOT_FOUND_REPLY,
+    CHRONICLE_SAVED_REPLY,
     HELP_REPLY,
     NO_FRONTS_REPLY,
+    NO_PROFILE_CHANGES_REPLY,
     NO_PROFILE_REPLY,
-    PROFILE_UPDATE_SOON_REPLY,
     REMINDERS_SOON_REPLY,
     SKIP_ONBOARDING_REPLY,
     WELCOME_REPLY,
 )
 from personal_sparring.llm.base import LLMError, LLMUnavailableError, OfflineLLM
 from personal_sparring.observability.logging import JsonFormatter, hash_user_id
-from tests.graph_support import approved, case_a, case_b, intent, node_events
+from tests.graph_support import (
+    approved,
+    case_a,
+    case_b,
+    intent,
+    node_events,
+    profile_update,
+)
 from tests.graph_support import prompt as prompt_of
 
 NODES = {"orquestador", "laboral", "personal", "memoria", "reminder", "auditor"}
@@ -138,33 +146,27 @@ def _seed_pending_proposal(h, user_id: str) -> str:
         return proposal.id
 
 
-def _assert_chronicle_untouched(h, user_id: str, proposal_id: str) -> None:
-    with Session(h.engine) as session:
-        repo = h.repo(session, user_id)
-        assert repo.get_proposal(proposal_id).status == ProposalStatus.PENDING
-        assert repo.list_chronicle() == []
-
-
 @pytest.mark.parametrize(
-    ("state", "text", "callback"),
+    ("state", "text", "callback", "expected_reply"),
     [
-        (ConversationState.ACTIVE, "/bitacora", None),
-        (ConversationState.AWAITING_CHRONICLE, "", "chronicle:save:{id}"),
-        (ConversationState.AWAITING_CHRONICLE, "", "chronicle:discard:{id}"),
-        (ConversationState.AWAITING_CHRONICLE, "Sí", None),
-        (ConversationState.AWAITING_CHRONICLE, "descartar", None),
+        (ConversationState.ACTIVE, "/bitacora", None, CHRONICLE_NOT_ENOUGH_REPLY),
+        (ConversationState.AWAITING_CHRONICLE, "", "chronicle:save:{id}", CHRONICLE_SAVED_REPLY),
+        (ConversationState.ACTIVE, "", "chronicle:save:bad", CHRONICLE_NOT_FOUND_REPLY),
+        (ConversationState.AWAITING_CHRONICLE, "Sí", None, CHRONICLE_SAVED_REPLY),
     ],
 )
-def test_chronicle_routes_are_placeholders_that_change_nothing(make, state, text, callback):
+def test_chronicle_routes_reach_memoria_deterministically(
+    make, graph_logs, state, text, callback, expected_reply
+):
+    """D1 rules 1, 2 and 4 route straight to `memoria`: no intent call, no auditor."""
     h = make()
     user_id = h.user(state=state)
     proposal_id = _seed_pending_proposal(h, user_id)
     data = callback.format(id=proposal_id) if callback else None
     out = h.turn(user_id, text, callback_data=data)
-    assert out.reply == CHRONICLE_SOON_REPLY
+    assert out.reply == expected_reply
     assert h.llm.calls == []
-    assert h.state_of(user_id) == state
-    _assert_chronicle_untouched(h, user_id, proposal_id)
+    assert _visited(graph_logs) == ["orquestador", "memoria"]
 
 
 def test_reminders_command_is_a_placeholder(make):
@@ -278,11 +280,11 @@ def test_classifier_invalid_output_still_falls_back_to_personal(make):
     assert h.llm.purposes() == ["intent", "intent", "personal", "auditor"]
 
 
-def test_memoria_intent_is_a_placeholder_that_changes_nothing(make):
-    h = make({"intent": [intent("memoria")]})
+def test_memoria_intent_without_detected_changes_changes_nothing(make):
+    h = make({"intent": [intent("memoria")], "memoria": [profile_update()]})
     user_id = h.user()
-    assert h.turn(user_id, "ya cerré el Proyecto Alfa").reply == PROFILE_UPDATE_SOON_REPLY
-    assert h.llm.purposes() == ["intent"]
+    assert h.turn(user_id, "ya cerré el Proyecto Alfa").reply == NO_PROFILE_CHANGES_REPLY
+    assert h.llm.purposes() == ["intent", "memoria"]
     with Session(h.engine) as session:
         assert h.repo(session, user_id).list_fronts() == []
 

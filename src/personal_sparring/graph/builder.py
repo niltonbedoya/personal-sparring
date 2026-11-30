@@ -14,11 +14,13 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 
 from personal_sparring.graph.nodes import (
+    APPROVED,
     END_ROUTE,
     UNKNOWN_ACTION_REPLY,
     Nodes,
     instrumented,
 )
+from personal_sparring.graph.replies import TOPIC_CLOSED_SUGGESTION, TOPIC_SUGGESTION_SEPARATOR
 from personal_sparring.graph.state import RUNNER_NODE, GraphDeps, TurnOutput, TurnState
 from personal_sparring.llm.base import LLMUnavailableError
 from personal_sparring.observability.logging import hash_user_id, log_event
@@ -86,6 +88,17 @@ def build_graph(deps: GraphDeps, checkpointer: BaseCheckpointSaver) -> Any:
     return graph.compile(checkpointer=checkpointer)
 
 
+def with_topic_suggestion(result: TurnState) -> str:
+    """D6: when the classifier saw the topic closed, an approved LLM reply gets the fixed
+    `/bitacora` suggestion appended here, after the audit (the auditor never sees it).
+    It only suggests: nothing is drafted, proposed or saved."""
+    reply = result["reply"]
+    approved = result.get("needs_audit") and result.get("audit_verdict") == APPROVED
+    if result.get("topic_closed") and approved:
+        return f"{reply}{TOPIC_SUGGESTION_SEPARATOR}{TOPIC_CLOSED_SUGGESTION}"
+    return reply
+
+
 class GraphRunner:
     def __init__(self, compiled_graph: Any) -> None:
         self.graph = compiled_graph
@@ -122,7 +135,7 @@ class GraphRunner:
             result = self.graph.invoke(fresh, config={"configurable": {"thread_id": user_id}})
             if result.get("reply"):
                 output = TurnOutput(
-                    reply=result["reply"],
+                    reply=with_topic_suggestion(result),
                     buttons=result.get("buttons") or [],
                     node=result.get("reply_node") or RUNNER_NODE,
                     llm_generated=bool(result.get("needs_audit")),

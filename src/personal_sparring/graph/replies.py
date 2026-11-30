@@ -5,7 +5,13 @@ These never touch the LLM. Phase placeholders are replaced by later phases.
 
 from __future__ import annotations
 
-from personal_sparring.domain.models import ActiveFront, FrontWeight, UserProfile
+from personal_sparring.domain.models import (
+    ActiveFront,
+    ChronicleCategory,
+    ChronicleProposal,
+    FrontWeight,
+    UserProfile,
+)
 from personal_sparring.graph.schemas import CaseAResponse, CaseBResponse
 
 # ------------------------------------------------------------- onboarding (D4, S5)
@@ -54,17 +60,8 @@ HELP_REPLY = (
     "personal."
 )
 
-CHRONICLE_SOON_REPLY = (
-    "📓 La bitácora estará disponible muy pronto. No se ha guardado ni descartado nada."
-)
-
 REMINDERS_SOON_REPLY = (
     "⏰ Los recordatorios estarán disponibles muy pronto. Todavía no he programado nada."
-)
-
-PROFILE_UPDATE_SOON_REPLY = (
-    "🧠 Muy pronto podré actualizar tu perfil y tus frentes desde la conversación. "
-    "Por ahora no he cambiado nada; usa /perfil o /frentes para consultarlos."
 )
 
 NO_PROFILE_REPLY = (
@@ -117,14 +114,17 @@ def fronts_summary(fronts: list[ActiveFront]) -> str:
         return NO_FRONTS_REPLY
     ordered = sorted(fronts, key=lambda f: (_WEIGHT_ORDER.index(f.weight), f.name_key))
     lines = ["📋 Tus frentes activos"]
-    for front in ordered:
-        parts = [f"peso: {_WEIGHT_LABELS[front.weight]}"]
-        if front.status:
-            parts.append(f"estado: {_short(front.status)}")
-        if front.next_milestone:
-            parts.append(f"próximo hito: {_short(front.next_milestone)}")
-        lines.append(f"• {front.name} — " + " · ".join(parts))
+    lines += [f"• {front.name} — {_front_details(front)}" for front in ordered]
     return "\n".join(lines)
+
+
+def _front_details(front: ActiveFront) -> str:
+    parts = [f"peso: {_WEIGHT_LABELS[front.weight]}"]
+    if front.status:
+        parts.append(f"estado: {_short(front.status)}")
+    if front.next_milestone:
+        parts.append(f"próximo hito: {_short(front.next_milestone)}")
+    return " · ".join(parts)
 
 
 # --------------------------------------------------------- specialist rendering (D3)
@@ -223,3 +223,77 @@ AUDIT_FALLBACK_REPLY = (
     "🤔 No he conseguido darte una respuesta que cumpla mis criterios de calidad. "
     "¿Puedes reformular tu mensaje o darme un poco más de contexto?"
 )
+
+
+# ------------------------------------------------------------------ chronicle (D6, S8)
+CHRONICLE_NOT_ENOUGH_REPLY = (
+    "📓 Todavía no hay conversación suficiente para proponer una entrada de bitácora. "
+    "Cuéntame primero la decisión o la situación y luego usa /bitacora."
+)
+CHRONICLE_DRAFT_FAILED_REPLY = (
+    "📓 Lo siento, no he podido redactar la propuesta de bitácora ahora mismo. "
+    "No se ha guardado nada; inténtalo de nuevo con /bitacora en unos minutos."
+)
+CHRONICLE_SAVED_REPLY = "✅ Entrada guardada en tu bitácora."
+CHRONICLE_DISCARDED_REPLY = "🗑️ Propuesta descartada. No se ha guardado nada en tu bitácora."
+CHRONICLE_ALREADY_SAVED_REPLY = "ℹ️ Esa propuesta ya estaba guardada en tu bitácora."
+CHRONICLE_ALREADY_DISCARDED_REPLY = "ℹ️ Esa propuesta ya estaba descartada. No se ha guardado nada."
+CHRONICLE_NOT_FOUND_REPLY = "⚠️ Propuesta de bitácora no encontrada. No he cambiado nada."
+CHRONICLE_NO_PENDING_REPLY = (
+    "ℹ️ No tienes ninguna propuesta de bitácora pendiente. Usa /bitacora para crear una."
+)
+CHRONICLE_SAVE_BUTTON = "Guardar"
+CHRONICLE_DISCARD_BUTTON = "Descartar"
+# Appended (after audit) to an approved reply when the classifier saw the topic closed;
+# stripped again before the reply is replayed as history (`context.recent_history`).
+TOPIC_SUGGESTION_SEPARATOR = "\n\n"
+TOPIC_CLOSED_SUGGESTION = (
+    "📓 Si quieres conservar lo que hemos concluido, usa /bitacora y te propongo una "
+    "entrada para que la revises."
+)
+
+_CATEGORY_LABELS = {
+    ChronicleCategory.KEY_DECISIONS: "Decisiones clave",
+    ChronicleCategory.PEOPLE_DYNAMICS: "Personas y dinámicas",
+}
+
+
+def render_chronicle_proposal(proposal: ChronicleProposal) -> str:
+    """Plain-text rendering of a pending proposal (sent without parse_mode)."""
+    lines = [
+        "📓 Propuesta de bitácora (pendiente de tu aprobación)",
+        "",
+        f"• Categoría: {_CATEGORY_LABELS[proposal.category]}",
+        f"• Fecha: {proposal.period}",
+    ]
+    if proposal.person:
+        lines.append(f"• Persona: {proposal.person.strip()}")
+    lines += [
+        f"• Título: {proposal.title.strip()}",
+        f"• Resumen objetivo: {proposal.summary.strip() or _EMPTY}",
+        f"• Aprendizaje: {proposal.learning.strip() or _EMPTY}",
+        f"• Criterio aplicable: {proposal.criterion.strip() or _EMPTY}",
+        "",
+        f"No se guarda nada sin tu aprobación: pulsa {CHRONICLE_SAVE_BUTTON} o "
+        f"{CHRONICLE_DISCARD_BUTTON} (o responde «guardar» / «descartar»).",
+    ]
+    return "\n".join(lines)
+
+
+# ------------------------------------------------------------ profile update (D6)
+NO_PROFILE_CHANGES_REPLY = (
+    "🧠 No he detectado cambios en tus frentes. Si quieres cambiar alguno, dime cuál y "
+    "qué cambia (peso, estado, próximo hito) o si lo das por cerrado. Usa /frentes para "
+    "verlos."
+)
+FRONT_ADDED = "Nuevo frente"
+FRONT_CHANGED = "Actualizado"
+FRONT_RELEASED = "Liberado"
+
+
+def front_changes_summary(applied: list[tuple[str, ActiveFront]]) -> str:
+    """Deterministic summary of the front changes actually applied (never LLM text)."""
+    lines = ["🧠 He anotado estos cambios en tus frentes:"]
+    lines += [f"• {label}: {front.name} — {_front_details(front)}" for label, front in applied]
+    lines += ["", "Usa /frentes para verlos todos."]
+    return "\n".join(lines)
