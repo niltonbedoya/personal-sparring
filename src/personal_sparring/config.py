@@ -88,6 +88,17 @@ class Settings(BaseSettings):
             raise ValueError(f"unknown timezone: {value}") from exc
         return value
 
+    @field_validator("weekly_digest_cron")
+    @classmethod
+    def _validate_cron(cls, value: str) -> str:
+        from apscheduler.triggers.cron import CronTrigger
+
+        try:
+            CronTrigger.from_crontab(value)
+        except ValueError as exc:
+            raise ValueError("WEEKLY_DIGEST_CRON must be a 5-field crontab expression") from exc
+        return value
+
     @property
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
