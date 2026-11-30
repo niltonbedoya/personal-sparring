@@ -323,6 +323,16 @@ class TenantRepository:
             stmt = stmt.where(ChronicleEntry.category == category)
         return list(self.session.exec(stmt.order_by(col(ChronicleEntry.created_at))).all())
 
+    def recent_chronicle(self, category: ChronicleCategory, limit: int) -> list[ChronicleEntry]:
+        """The `limit` most recent entries of `category`, oldest first."""
+        stmt = (
+            select(ChronicleEntry)
+            .where(ChronicleEntry.user_id == self.user_id, ChronicleEntry.category == category)
+            .order_by(col(ChronicleEntry.created_at).desc(), col(ChronicleEntry.id).desc())
+            .limit(limit)
+        )
+        return list(reversed(self.session.exec(stmt).all()))
+
     def delete_imported_chronicle(self) -> None:
         stmt = select(ChronicleEntry).where(
             ChronicleEntry.user_id == self.user_id, ChronicleEntry.source == "import"
