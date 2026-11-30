@@ -20,7 +20,7 @@ from personal_sparring.persistence.repositories import (
     TenantRepository,
     UserDirectory,
 )
-from personal_sparring.scheduler.reminders import MAX_ATTEMPTS, dispatch_due
+from personal_sparring.scheduler.reminders import CLAIM_LEASE, MAX_ATTEMPTS, dispatch_due
 from tests.graph_support import ListHandler
 
 NOW = datetime(2026, 12, 6, 16, 0, tzinfo=UTC)  # Sunday 17:00 in Madrid
@@ -354,3 +354,54 @@ def test_a_claim_needs_the_attempt_count_the_run_saw(engine):
     assert stored.status == ReminderStatus.PENDING
     assert stored.attempts == 1
     assert stored.next_attempt_at == lease
+
+
+# ------------------------------------------------- fresh clock after a slow send (L16)
+def test_backoff_and_sent_time_use_a_clock_reading_taken_after_the_send(engine, factory, settings):
+    user_id = user(engine)
+    failing = reminder(engine, user_id, "falla", notify_at=NOW - timedelta(minutes=1))
+    after_send = NOW + timedelta(minutes=10)  # the notifier was slow (retries, timeouts)
+    dispatch_due(
+        NOW,
+        session_factory=factory,
+        notifier=RecordingNotifier(fail_times=1),
+        settings=settings,
+        clock=lambda: after_send,
+    )
+    stored = load(engine, user_id, failing)
+    assert stored.next_attempt_at == after_send + timedelta(minutes=1)
+
+    later = NOW + timedelta(minutes=12)
+    dispatch_due(
+        later,
+        session_factory=factory,
+        notifier=RecordingNotifier(),
+        settings=settings,
+        clock=lambda: later + timedelta(seconds=30),
+    )
+    stored = load(engine, user_id, failing)
+    assert stored.status == ReminderStatus.SENT
+    assert stored.sent_at == later + timedelta(seconds=30)
+
+
+# ------------------------------------------------ crash while delivering (L16, item 8)
+def test_a_claim_left_by_a_dead_process_is_redelivered_once_after_the_lease(
+    engine, factory, settings
+):
+    user_id = user(engine)
+    reminder_id = reminder(engine, user_id)
+    with Session(engine) as session:  # a run claimed it and the process died mid-send
+        assert TenantRepository(session, user_id).claim_reminder(
+            reminder_id, attempts=0, lease_until=NOW + CLAIM_LEASE
+        )
+    notifier = RecordingNotifier()
+    run(NOW + CLAIM_LEASE - timedelta(seconds=1), factory, notifier, settings)
+    assert notifier.sent == []  # the lease still protects the (dead) delivery
+    run(NOW + CLAIM_LEASE, factory, notifier, settings)
+    run(NOW + CLAIM_LEASE + timedelta(minutes=1), factory, notifier, settings)
+    assert [m.idempotency_key for m in notifier.sent] == [f"reminder:{reminder_id}"]
+    stored = load(engine, user_id, reminder_id)
+    assert stored.status == ReminderStatus.SENT
+    assert stored.attempts == 2
+    assert stored.last_error is None
+    assert stored.next_attempt_at is None

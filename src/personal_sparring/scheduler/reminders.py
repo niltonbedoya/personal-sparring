@@ -5,6 +5,8 @@ notifier, so the scheduler job and the tests drive it the same way:
 
 - users are iterated through `UserDirectory` and every read or write goes through their
   `TenantRepository` (always `user_id`-scoped);
+- `now` selects the due reminders; leases, sent times and backoffs use a fresh `clock()`
+  reading, so a slow delivery never schedules a retry (or a lease) in the past;
 - a due reminder is claimed with a conditional UPDATE before it is sent, and marked
   `sent` only after the notifier accepted it, so overlapping runs never double-send and
   a crash mid-delivery is retried after the claim lease (n8n dedupes on the
@@ -100,14 +102,18 @@ def dispatch_due(
     session_factory: Callable[[], Session],
     notifier: Notifier,
     settings: Settings,
+    clock: Callable[[], datetime] | None = None,
 ) -> DispatchReport:
     report = DispatchReport()
+    read_clock = clock or (lambda: now)
     with session_factory() as session:
         user_ids = UserDirectory(session).list_user_ids()
     for user_id in user_ids:
         try:
             with session_factory() as session:
-                _dispatch_user(TenantRepository(session, user_id), now, notifier, settings, report)
+                _dispatch_user(
+                    TenantRepository(session, user_id), now, read_clock, notifier, settings, report
+                )
         except Exception as exc:  # noqa: BLE001 - one user never stops the others
             report.errors += 1
             log_event(
@@ -133,6 +139,7 @@ def dispatch_due(
 def _dispatch_user(
     repo: TenantRepository,
     now: datetime,
+    clock: Callable[[], datetime],
     notifier: Notifier,
     settings: Settings,
     report: DispatchReport,
@@ -144,7 +151,7 @@ def _dispatch_user(
     zone = zone_or(user.timezone, settings.tz)
     for item in due:
         try:
-            _deliver(repo, item, user.telegram_chat_id, zone, now, notifier, report)
+            _deliver(repo, item, user.telegram_chat_id, zone, clock, notifier, report)
         except Exception as exc:  # noqa: BLE001 - one reminder never stops the others
             report.errors += 1
             repo.session.rollback()
@@ -158,8 +165,9 @@ def _dispatch_user(
             )
 
 
-def _deliver(repo, item: _Due, chat_id: int, zone, now, notifier, report) -> None:
+def _deliver(repo, item: _Due, chat_id: int, zone, clock, notifier, report) -> None:
     ids = {"user": hash_user_id(repo.user_id), "reminder": hash_user_id(item.id)}
+    now = clock()  # earlier deliveries of this run may have taken a while
     if not repo.claim_reminder(item.id, attempts=item.attempts, lease_until=now + CLAIM_LEASE):
         report.skipped += 1
         log_event(logger, "reminder.skipped", **ids)
@@ -176,9 +184,9 @@ def _deliver(repo, item: _Due, chat_id: int, zone, now, notifier, report) -> Non
     try:
         notifier.send(message)
     except Exception as exc:  # noqa: BLE001 - any delivery failure is a failed attempt
-        _record_failure(repo, item.id, attempt, error_code(exc), now, report, ids)
+        _record_failure(repo, item.id, attempt, error_code(exc), clock(), report, ids)
         return
-    repo.mark_reminder_sent(item.id, attempts=attempt, sent_at=now)
+    repo.mark_reminder_sent(item.id, attempts=attempt, sent_at=clock())
     report.sent += 1
     log_event(logger, "reminder.sent", **ids, attempt=attempt, late=late)
 
