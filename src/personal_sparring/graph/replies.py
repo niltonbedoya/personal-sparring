@@ -6,7 +6,7 @@ These never touch the LLM. Phase placeholders are replaced by later phases.
 from __future__ import annotations
 
 from personal_sparring.domain.models import ActiveFront, FrontWeight, UserProfile
-from personal_sparring.graph.schemas import CaseAResponse
+from personal_sparring.graph.schemas import CaseAResponse, CaseBResponse
 
 WELCOME_REPLY = (
     "👋 ¡Hola! Soy tu sparring cognitivo: te ayudo a pensar decisiones de trabajo y "
@@ -139,3 +139,39 @@ def render_case_a(answer: CaseAResponse) -> str:
         (CASE_A_HEADINGS[3], _clean(answer.siguiente_paso)),
     ]
     return "\n\n".join(f"{heading}\n{body}" for heading, body in blocks)
+
+
+CASE_B_HEADINGS = (
+    "🔍 Hechos vs. interpretación",
+    "🔄 Cambio de perspectiva y sesgo de respuesta",
+    "🧭 Criterio y límite sano",
+)
+
+
+def render_case_b(answer: CaseBResponse) -> str:
+    """Deterministic 3-block layout; the LLM only fills the fields."""
+    blocks = [
+        (
+            CASE_B_HEADINGS[0],
+            [("Hechos", answer.hechos), ("Interpretación", answer.interpretaciones)],
+        ),
+        (
+            CASE_B_HEADINGS[1],
+            [
+                ("Perspectiva del otro", answer.perspectiva_otro),
+                ("Tu sesgo de respuesta", answer.sesgo_respuesta),
+            ],
+        ),
+        (
+            CASE_B_HEADINGS[2],
+            [
+                ("Necesidad real", answer.necesidad_real),
+                ("Respuesta serena", answer.respuesta_serena),
+                ("Límite sano", answer.limite_sano),
+            ],
+        ),
+    ]
+    return "\n\n".join(
+        heading + "\n" + "\n".join(f"{label}: {_clean(value)}" for label, value in lines)
+        for heading, lines in blocks
+    )

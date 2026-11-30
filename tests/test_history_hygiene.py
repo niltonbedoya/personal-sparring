@@ -15,7 +15,7 @@ from personal_sparring.llm.base import FakeLLM
 from personal_sparring.notifier import RecordingNotifier
 from personal_sparring.persistence.repositories import TenantRepository, UserDirectory
 from tests.conftest import ALLOWED_CHAT, TEST_SECRET
-from tests.graph_support import approved, case_a
+from tests.graph_support import approved, case_a, case_b
 
 HEADERS = {"X-Webhook-Secret": TEST_SECRET}
 PROFILE_VALUES = ("COG-MARK", "REL-MARK", "PRIO-MARK", "ROLE-MARK", "BIAS-MARK")
@@ -75,7 +75,8 @@ def test_profile_dump_never_reaches_the_laboral_llm(settings):
 
 def test_fronts_dump_never_reaches_the_personal_llm(settings):
     _app, client, llm, notifier = setup(
-        settings, {"intent": [intent("personal")], "personal": ["consejo personal"]}
+        settings,
+        {"intent": [intent("personal")], "personal": [case_b()], "auditor": [approved()]},
     )
     post(client, 1, "/frentes")
     assert "FRONT-MARK" in notifier.sent[0].text
@@ -90,8 +91,9 @@ def test_llm_conversation_turns_still_appear_in_history(settings):
     _app, client, llm, _notifier = setup(
         settings,
         {
-            "intent": [intent("personal"), intent("personal")],
+            "intent": [intent("general"), intent("general")],
             "personal": ["PRIMERA-RESPUESTA", "segunda"],
+            "auditor": lambda _messages: approved(),
         },
     )
     post(client, 1, "PRIMER-MENSAJE")

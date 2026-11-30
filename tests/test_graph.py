@@ -29,7 +29,7 @@ from personal_sparring.graph.replies import (
 )
 from personal_sparring.llm.base import LLMError, LLMUnavailableError, OfflineLLM
 from personal_sparring.observability.logging import JsonFormatter, hash_user_id
-from tests.graph_support import approved, case_a, intent, node_events
+from tests.graph_support import approved, case_a, case_b, intent, node_events
 from tests.graph_support import prompt as prompt_of
 
 NODES = {"orquestador", "laboral", "personal", "memoria", "reminder", "auditor"}
@@ -221,10 +221,10 @@ def test_laboral_intent_calls_laboral_with_its_minimal_context(make):
 
 
 def test_personal_intent_calls_personal_with_its_minimal_context(make):
-    h = make({"intent": [intent("personal")], "personal": ["Respuesta personal"]})
+    h = make({"intent": [intent("personal")], "personal": [case_b()], "auditor": [approved()]})
     user_id = h.user()
     _seed_persona(h, user_id)
-    assert h.turn(user_id, "Discutí con mi hermano").reply == "Respuesta personal"
+    assert h.turn(user_id, "Discutí con mi hermano").reply.startswith("🔍 Hechos")
     assert h.llm.purposes() == ["intent", "personal"]
     prompt = prompt_of(h.llm.calls[1])
     assert "COG-MARK" in prompt and "REL-MARK" in prompt and "PRIO-MARK" in prompt
@@ -288,7 +288,13 @@ def test_reminder_intent_is_a_placeholder(make):
 
 
 def test_topic_closed_is_carried_in_graph_state(make):
-    h = make({"intent": [intent("personal", topic_closed=True)], "personal": ["ok"]})
+    h = make(
+        {
+            "intent": [intent("personal", topic_closed=True)],
+            "personal": [case_b()],
+            "auditor": [approved()],
+        }
+    )
     user_id = h.user()
     fresh = {"user_id": user_id, "chat_id": 1001, "text": "ya está, gracias"}
     result = h.runner.graph.invoke(fresh, config={"configurable": {"thread_id": user_id}})

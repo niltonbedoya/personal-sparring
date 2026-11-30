@@ -15,7 +15,11 @@ from functools import wraps
 from personal_sparring.domain.models import ConversationState, ReminderStatus
 from personal_sparring.graph import replies
 from personal_sparring.graph.context import build_laboral_context, build_personal_context
-from personal_sparring.graph.prompts import LABORAL_SYSTEM_PROMPT, PERSONAL_SYSTEM_PROMPT
+from personal_sparring.graph.prompts import (
+    CASE_B_SYSTEM_PROMPT,
+    LABORAL_SYSTEM_PROMPT,
+    PERSONAL_SYSTEM_PROMPT,
+)
 from personal_sparring.graph.routing import (
     Action,
     Target,
@@ -24,7 +28,7 @@ from personal_sparring.graph.routing import (
     route_turn,
     structured_or_none,
 )
-from personal_sparring.graph.schemas import CaseAResponse
+from personal_sparring.graph.schemas import CaseAResponse, CaseBResponse
 from personal_sparring.graph.state import GraphDeps, TurnState
 from personal_sparring.observability.logging import hash_user_id, log_event
 from personal_sparring.persistence.repositories import TenantRepository
@@ -34,6 +38,8 @@ logger = logging.getLogger("personal_sparring.graph")
 UNKNOWN_ACTION_REPLY = "No reconozco esa acción. Escríbeme lo que necesites."
 APPROVED = "APPROVED"
 CASE_A = "case_a"
+CASE_B = "case_b"
+GENERAL = "general"
 END_ROUTE = "end"
 
 NodeFn = Callable[[TurnState], TurnState]
@@ -127,8 +133,26 @@ class Nodes:
             context = build_personal_context(
                 TenantRepository(session, state["user_id"]), current_text=text
             )
+        attempt = state.get("attempt", 0) + 1
+        if action == Action.CASE_B:
+            messages = context.to_messages(CASE_B_SYSTEM_PROMPT, text)
+            answer = structured_or_none(self.deps.llm, messages, CaseBResponse, purpose="personal")
+            return {
+                "reply": replies.render_case_b(answer) if answer else "",
+                "reply_kind": CASE_B,
+                "structured": answer.model_dump() if answer else None,
+                "attempt": attempt,
+                "needs_audit": True,
+            }
+        # General mode (general intent, low confidence or unusable classification).
         messages = context.to_messages(PERSONAL_SYSTEM_PROMPT, text)
-        return {"reply": self.deps.llm.complete(messages, purpose="personal"), "needs_audit": True}
+        return {
+            "reply": self.deps.llm.complete(messages, purpose="personal"),
+            "reply_kind": GENERAL,
+            "structured": None,
+            "attempt": attempt,
+            "needs_audit": True,
+        }
 
     # ---------------------------------------------------------------------- memoria
     def memoria(self, state: TurnState) -> TurnState:
