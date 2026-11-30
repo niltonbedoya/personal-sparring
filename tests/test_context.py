@@ -357,3 +357,14 @@ def test_chronicle_text_fields_are_capped(session, category, builder, key):
     (entry,) = builder(repo, current_text="").data[key]
     for field in ("summary", "learning", "criterion"):
         assert 0 < len(entry[field]) <= 300
+
+
+def test_history_skips_tagged_user_messages_such_as_onboarding_answers(session):
+    from personal_sparring.graph.state import ONBOARDING_INPUT_NODE
+
+    repo = make_user(session, 707)
+    repo.add_log("user", "ONBOARDING-ANSWER", node=ONBOARDING_INPUT_NODE)
+    repo.add_log("user", "conversación")
+    repo.add_log("user", "ahora")
+    history = build_personal_context(repo, current_text="ahora").history
+    assert [t.content for t in history] == ["conversación"]

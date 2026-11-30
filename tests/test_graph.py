@@ -18,6 +18,7 @@ from personal_sparring.graph.builder import (
     UNKNOWN_ACTION_REPLY,
 )
 from personal_sparring.graph.replies import (
+    ACTIVE_GREETING_REPLY,
     CHRONICLE_SOON_REPLY,
     HELP_REPLY,
     NO_FRONTS_REPLY,
@@ -53,10 +54,10 @@ def test_onboarding_free_text_gets_welcome_without_llm(make):
     assert h.state_of(user_id) == ConversationState.ONBOARDING
 
 
-def test_start_command_gets_welcome_for_active_user(make):
+def test_start_command_gets_a_short_greeting_for_active_user(make):
     h = make()
     user_id = h.user()
-    assert h.turn(user_id, "/start").reply == WELCOME_REPLY
+    assert h.turn(user_id, "/start").reply == ACTIVE_GREETING_REPLY
     assert h.llm.calls == []
     assert h.state_of(user_id) == ConversationState.ACTIVE
 

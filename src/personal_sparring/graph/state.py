@@ -47,6 +47,10 @@ class GraphDeps:
 
 FIXED_REPLY_SUFFIX = "/static"
 RUNNER_NODE = "runner"  # fallback replies produced by the runner itself
+# `ConversationLog.node` of user messages that answer the onboarding interview: profile
+# answers, not conversation, so history never replays them (they reach the LLM only
+# through the D2 whitelists once stored in the profile).
+ONBOARDING_INPUT_NODE = "personal/onboarding"
 
 
 @dataclass(frozen=True)

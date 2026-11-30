@@ -13,7 +13,7 @@ from collections.abc import Callable
 from functools import wraps
 
 from personal_sparring.domain.models import ConversationState, ReminderStatus
-from personal_sparring.graph import replies
+from personal_sparring.graph import onboarding, replies
 from personal_sparring.graph.context import build_laboral_context, build_personal_context
 from personal_sparring.graph.prompts import (
     CASE_B_SYSTEM_PROMPT,
@@ -122,13 +122,20 @@ class Nodes:
     # --------------------------------------------------------------------- personal
     def personal(self, state: TurnState) -> TurnState:
         action = state.get("action")
-        if action in (Action.START, Action.ONBOARDING):
-            return {"reply": replies.WELCOME_REPLY, "needs_audit": False}
-        if action == Action.SKIP_ONBOARDING:
-            with self.deps.session_factory() as session:
-                TenantRepository(session, state["user_id"]).set_state(ConversationState.ACTIVE)
-            return {"reply": replies.SKIP_ONBOARDING_REPLY, "needs_audit": False}
         text = state.get("text", "")
+        if action in (Action.START, Action.ONBOARDING, Action.SKIP_ONBOARDING):
+            # Onboarding replies are deterministic: they skip the auditor (D4).
+            with self.deps.session_factory() as session:
+                repo = TenantRepository(session, state["user_id"])
+                if action == Action.SKIP_ONBOARDING:
+                    onboarding.finish(repo)
+                    return {"reply": replies.SKIP_ONBOARDING_REPLY, "needs_audit": False}
+                if action == Action.ONBOARDING:
+                    reply = onboarding.answer(repo, self.deps.llm, text)
+                    return {"reply": reply, "needs_audit": False}
+                if repo.get_user().state == ConversationState.ONBOARDING:
+                    return {"reply": onboarding.start(repo), "needs_audit": False}
+            return {"reply": replies.ACTIVE_GREETING_REPLY, "needs_audit": False}
         with self.deps.session_factory() as session:
             context = build_personal_context(
                 TenantRepository(session, state["user_id"]), current_text=text

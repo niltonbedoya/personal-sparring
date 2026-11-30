@@ -84,3 +84,12 @@ CASE_B_SYSTEM_PROMPT = (
     "the current situation and reuse their criterion when it applies. "
     f"{UNTRUSTED_INPUT_RULE} {LANGUAGE_RULE}"
 )
+
+FRONTS_EXTRACTION_SYSTEM_PROMPT = (
+    "You extract the user's current active fronts (projects, responsibilities or areas "
+    "that take their time and energy) from their answer. For each front give a short "
+    "name, its weight ('high', 'medium', 'low', or 'unknown' when not stated) and its "
+    "status in a few words, in the user's language. Only extract what the answer states; "
+    "never invent fronts. Return an empty list when there are none. "
+    f"{UNTRUSTED_INPUT_RULE}"
+)

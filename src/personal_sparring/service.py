@@ -12,8 +12,9 @@ from sqlmodel import Session
 
 from personal_sparring.api.schemas import InboundCallback, InboundMessage
 from personal_sparring.config import Settings
-from personal_sparring.domain.models import InboundEvent
+from personal_sparring.domain.models import ConversationState, InboundEvent
 from personal_sparring.graph.builder import FALLBACK_REPLY, GraphRunner
+from personal_sparring.graph.state import ONBOARDING_INPUT_NODE
 from personal_sparring.notifier import Button, DeliveryError, Notifier, OutboundMessage
 from personal_sparring.observability.logging import hash_user_id, log_event
 from personal_sparring.persistence.repositories import TenantRepository, UserDirectory
@@ -84,7 +85,12 @@ class ConversationService:
                     )
                     user_id = user.id
                     if text:
-                        TenantRepository(session, user_id).add_log("user", text)
+                        # While onboarding, free text answers the interview (D1 rule 3):
+                        # profile data, not conversation, so it is tagged out of history.
+                        onboarding = user.state == ConversationState.ONBOARDING
+                        TenantRepository(session, user_id).add_log(
+                            "user", text, node=ONBOARDING_INPUT_NODE if onboarding else None
+                        )
 
                 output = self.runner.run(
                     user_id=user_id, chat_id=chat_id, text=text, callback_data=callback_data

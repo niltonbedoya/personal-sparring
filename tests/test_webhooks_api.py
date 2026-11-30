@@ -239,11 +239,8 @@ def test_engine_hides_sql_parameters(app):
 
 
 def test_checkpoints_do_not_accumulate_across_turns(app, client):
-    from personal_sparring.persistence.repositories import UserDirectory
-
+    user_id = activate(app)  # same graph path every turn (onboarding steps differ)
     client.post("/webhook/telegram", json=message(update_id=1), headers=HEADERS)
-    with db_session(app) as session:
-        user_id = UserDirectory(session).get_by_chat_id(ALLOWED_CHAT).id
     saver = app.state.container.runner.graph.checkpointer
     config = {"configurable": {"thread_id": user_id}}
     after_one = len(list(saver.list(config)))

@@ -7,6 +7,8 @@ as "invalid output" instead of producing an explicit, logged rejection reason (D
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -31,3 +33,15 @@ class CaseBResponse(BaseModel):
     necesidad_real: str
     respuesta_serena: str
     limite_sano: str
+
+
+class ExtractedFront(BaseModel):
+    name: str
+    weight: Literal["high", "medium", "low", "unknown"] = "unknown"
+    status: str = ""
+
+
+class FrontsExtraction(BaseModel):
+    """D4 step 2: active fronts (with weight/status) extracted from the user's answer."""
+
+    fronts: list[ExtractedFront] = Field(default_factory=list)
