@@ -41,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: profile file not found: {args.file}", file=sys.stderr)
         return 2
 
-    parsed = parse_profile_markdown(args.file.read_text(encoding="utf-8"))
+    parsed = parse_profile_markdown(args.file.read_text(encoding="utf-8-sig"))
     if args.dry_run:
         print(
             f"dry-run: fronts={len(parsed.fronts)} biases={len(parsed.professional_biases)} "

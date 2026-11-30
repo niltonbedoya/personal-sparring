@@ -169,3 +169,45 @@ def test_naive_datetimes_are_rejected(two_users):
     alice, _ = two_users
     with pytest.raises(ValueError):
         alice.create_reminder(task="x", due_at=datetime(2030, 1, 1, 10, 0), notify_at=None)
+
+
+def test_concurrent_approvals_create_a_single_entry(engine):
+    from sqlmodel import Session
+
+    with Session(engine) as setup:
+        user = UserDirectory(setup).create_for_chat(3030, display_name="C")
+        proposal = TenantRepository(setup, user.id).create_proposal(
+            category=ChronicleCategory.KEY_DECISIONS, title="t", summary="s"
+        )
+        user_id, proposal_id = user.id, proposal.id
+
+    with Session(engine) as s1, Session(engine) as s2:
+        repo1, repo2 = TenantRepository(s1, user_id), TenantRepository(s2, user_id)
+        repo1.get_proposal(proposal_id)
+        repo2.get_proposal(proposal_id)
+        repo1.approve_proposal(proposal_id)
+        with pytest.raises(ValueError):
+            repo2.approve_proposal(proposal_id)
+
+    with Session(engine) as check:
+        assert len(TenantRepository(check, user_id).list_chronicle()) == 1
+
+
+def test_chronicle_entry_proposal_id_is_unique(session):
+    from sqlalchemy.exc import IntegrityError
+
+    from personal_sparring.domain.models import ChronicleEntry
+
+    user = UserDirectory(session).create_for_chat(4040, display_name="D")
+    for _ in range(2):
+        session.add(
+            ChronicleEntry(
+                user_id=user.id,
+                category=ChronicleCategory.KEY_DECISIONS,
+                title="t",
+                summary="s",
+                proposal_id="same-proposal",
+            )
+        )
+    with pytest.raises(IntegrityError):
+        session.commit()

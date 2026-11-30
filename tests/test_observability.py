@@ -68,3 +68,20 @@ def test_user_id_hash_is_stable_and_not_reversible():
     assert hashed == hash_user_id("user-123")
     assert "user-123" not in hashed
     assert len(hashed) == 12
+
+
+def test_printf_style_message_args_are_redacted():
+    logger, stream = capture_logger()
+    logger.info("calling with %s", "sk-ant-api03-ABCDEFGHIJKLMNOP")
+    assert "sk-ant-api03-ABCDEFGHIJKLMNOP" not in stream.getvalue()
+
+
+def test_exception_field_values_are_redacted():
+    logger, stream = capture_logger()
+    log_event(logger, "x", error=RuntimeError("401 for Bearer abc.def.ghi"))
+    assert "abc.def.ghi" not in stream.getvalue()
+
+
+def test_telegram_bot_url_token_is_redacted():
+    url = "https://api.telegram.org/bot123456789:AAHfakeTelegramTokenValue_1234567890ab/sendMessage"
+    assert "AAHfakeTelegramTokenValue" not in sanitize(url)

@@ -124,7 +124,7 @@ class ChronicleEntry(SQLModel, table=True):
     criterion: str = ""
     person: str | None = None
     source: str = "conversation"
-    proposal_id: str | None = None
+    proposal_id: str | None = Field(default=None, unique=True)
     created_at: datetime = Field(default_factory=utcnow)
 
 

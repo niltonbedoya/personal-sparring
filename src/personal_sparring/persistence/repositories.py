@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
@@ -72,16 +73,26 @@ class UserDirectory:
 
 
 class TenantRepository:
-    def __init__(self, session: Session, user_id: str) -> None:
+    """`autocommit=False` lets a caller group several writes in one transaction
+    (the caller then commits or rolls back)."""
+
+    def __init__(self, session: Session, user_id: str, *, autocommit: bool = True) -> None:
         if not user_id:
             raise ValueError("user_id is required")
         self.session = session
         self.user_id = user_id
+        self.autocommit = autocommit
 
     # ------------------------------------------------------------------ helpers
+    def _commit(self) -> None:
+        if self.autocommit:
+            self.session.commit()
+        else:
+            self.session.flush()
+
     def _save(self, obj: Any) -> Any:
         self.session.add(obj)
-        self.session.commit()
+        self._commit()
         self.session.refresh(obj)
         return obj
 
@@ -173,7 +184,7 @@ class TenantRepository:
     def delete_fronts(self) -> None:
         for front in self.list_fronts():
             self.session.delete(front)
-        self.session.commit()
+        self._commit()
 
     # --------------------------------------------------------------------- logs
     def add_log(self, role: str, content: str, *, node: str | None = None) -> ConversationLog:
@@ -233,10 +244,25 @@ class TenantRepository:
             raise ValueError(f"proposal already {proposal.status.value}")
         return proposal
 
-    def approve_proposal(self, proposal_id: str) -> ChronicleEntry:
+    def _resolve(self, proposal_id: str, status: ProposalStatus) -> ChronicleProposal:
+        """Atomically move a PENDING proposal to `status` (guards against double taps)."""
         proposal = self._pending_or_raise(proposal_id)
-        proposal.status = ProposalStatus.APPROVED
-        proposal.resolved_at = utcnow()
+        result = self.session.execute(
+            update(ChronicleProposal)
+            .where(
+                col(ChronicleProposal.id) == proposal_id,
+                col(ChronicleProposal.user_id) == self.user_id,
+                col(ChronicleProposal.status) == ProposalStatus.PENDING,
+            )
+            .values(status=status, resolved_at=utcnow())
+        )
+        if result.rowcount != 1:
+            self.session.rollback()
+            raise ValueError("proposal already resolved")
+        return proposal
+
+    def approve_proposal(self, proposal_id: str) -> ChronicleEntry:
+        proposal = self._resolve(proposal_id, ProposalStatus.APPROVED)
         entry = ChronicleEntry(
             user_id=self.user_id,
             category=proposal.category,
@@ -249,17 +275,21 @@ class TenantRepository:
             source="conversation",
             proposal_id=proposal.id,
         )
-        self.session.add(proposal)
         self.session.add(entry)
-        self.session.commit()
+        try:
+            self._commit()
+        except IntegrityError as exc:
+            self.session.rollback()
+            raise ValueError("proposal already approved") from exc
         self.session.refresh(entry)
+        self.session.refresh(proposal)
         return entry
 
     def discard_proposal(self, proposal_id: str) -> ChronicleProposal:
-        proposal = self._pending_or_raise(proposal_id)
-        proposal.status = ProposalStatus.DISCARDED
-        proposal.resolved_at = utcnow()
-        return self._save(proposal)
+        proposal = self._resolve(proposal_id, ProposalStatus.DISCARDED)
+        self._commit()
+        self.session.refresh(proposal)
+        return proposal
 
     def import_chronicle_entry(
         self,
@@ -299,7 +329,7 @@ class TenantRepository:
         )
         for entry in self.session.exec(stmt).all():
             self.session.delete(entry)
-        self.session.commit()
+        self._commit()
 
     # ---------------------------------------------------------------- reminders
     def create_reminder(

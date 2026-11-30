@@ -5,12 +5,15 @@ Secrets have no defaults: the app refuses to start without them (OWASP A05).
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+_CHAT_ID = re.compile(r"-?[0-9]+", re.ASCII)
 
 LLMProvider = Literal["anthropic", "gemini", "openrouter", "openai", "ollama", "fake"]
 
@@ -56,6 +59,13 @@ class Settings(BaseSettings):
     # --- Observability ---
     log_level: str = "INFO"
 
+    @field_validator("webhook_secret")
+    @classmethod
+    def _secret_not_blank(cls, value: SecretStr) -> SecretStr:
+        if len(value.get_secret_value().strip()) < 16:
+            raise ValueError("WEBHOOK_SECRET must have at least 16 non-blank characters")
+        return value
+
     @field_validator("allowed_chat_ids", mode="before")
     @classmethod
     def _parse_chat_ids(cls, value: object) -> object:
@@ -63,12 +73,9 @@ class Settings(BaseSettings):
             return frozenset({value})
         if isinstance(value, str):
             parts = [part.strip() for part in value.split(",") if part.strip()]
-            try:
-                return frozenset(int(part) for part in parts)
-            except ValueError as exc:
-                raise ValueError(
-                    "ALLOWED_CHAT_IDS must be a comma-separated list of integers"
-                ) from exc
+            if not all(_CHAT_ID.fullmatch(part) for part in parts):
+                raise ValueError("ALLOWED_CHAT_IDS must be a comma-separated list of integers")
+            return frozenset(int(part) for part in parts)
         return value
 
     @field_validator("timezone")

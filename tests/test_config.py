@@ -66,3 +66,14 @@ def test_secrets_are_not_exposed_in_repr():
     rendered = repr(settings) + str(settings.model_dump())
     assert STRONG_SECRET not in rendered
     assert "sk-ant-very-secret-value" not in rendered
+
+
+def test_whitespace_only_secret_is_rejected():
+    with pytest.raises(ValidationError):
+        make(webhook_secret=" " * 20)
+
+
+@pytest.mark.parametrize("raw", ["1_000", "١٢٣", "12a", "+-3"])
+def test_chat_ids_must_be_ascii_integers(raw):
+    with pytest.raises(ValidationError):
+        make(allowed_chat_ids=raw)

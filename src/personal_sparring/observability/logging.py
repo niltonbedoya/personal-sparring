@@ -22,7 +22,7 @@ _SECRET_PATTERNS = [
     re.compile(r"sk-ant-[A-Za-z0-9_\-]{8,}"),
     re.compile(r"sk-[A-Za-z0-9_\-]{16,}"),
     re.compile(r"AIza[0-9A-Za-z_\-]{20,}"),
-    re.compile(r"\b\d{6,12}:[A-Za-z0-9_\-]{30,}\b"),
+    re.compile(r"(?<!\d)\d{6,12}:[A-Za-z0-9_\-]{30,}"),
     re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]+"),
 ]
 
@@ -41,7 +41,10 @@ def sanitize(value: Any) -> Any:
         for pattern in _SECRET_PATTERNS:
             value = pattern.sub(REDACTED, value)
         return value
-    return value
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    # Exceptions, bytes and arbitrary objects may carry secrets in their text form.
+    return sanitize(str(value))
 
 
 def hash_user_id(user_id: str) -> str:
@@ -54,7 +57,7 @@ class JsonFormatter(logging.Formatter):
             "ts": datetime.fromtimestamp(record.created, UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
-            "event": getattr(record, "event", record.getMessage()),
+            "event": sanitize(getattr(record, "event", None) or record.getMessage()),
         }
         fields = getattr(record, "fields", None)
         if isinstance(fields, dict):

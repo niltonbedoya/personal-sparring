@@ -65,3 +65,48 @@ def test_unknown_chat_is_forbidden(settings):
         ensure_chat_allowed(999999, settings)
     assert exc.value.status_code == 403
     assert exc.value.detail == "forbidden"
+
+
+def _raw_scope(path: str, root_path: str = "", scope_type: str = "http") -> dict:
+    return {
+        "type": scope_type,
+        "path": path,
+        "root_path": root_path,
+        "headers": [],
+        "method": "POST",
+    }
+
+
+async def _run_middleware(scope: dict) -> list[dict]:
+    reached: list[bool] = []
+
+    async def inner_app(scope, receive, send):
+        reached.append(True)
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    sent: list[dict] = []
+
+    async def receive():
+        return {"type": "http.request", "body": b""}
+
+    async def send(message):
+        sent.append(message)
+
+    middleware = WebhookSecretMiddleware(inner_app, secret=TEST_SECRET)
+    await middleware(scope, receive, send)
+    return sent if not reached else [{"reached": True}]
+
+
+def test_root_path_prefix_cannot_bypass_secret_check():
+    import asyncio
+
+    sent = asyncio.run(_run_middleware(_raw_scope("/api/webhook/ping", root_path="/api")))
+    assert sent[0].get("status") == 401
+
+
+def test_websocket_under_webhook_prefix_is_closed():
+    import asyncio
+
+    sent = asyncio.run(_run_middleware(_raw_scope("/webhook/ws", scope_type="websocket")))
+    assert sent[0]["type"] == "websocket.close"

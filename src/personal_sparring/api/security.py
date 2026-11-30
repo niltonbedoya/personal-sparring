@@ -31,8 +31,15 @@ class WebhookSecretMiddleware:
         self._prefix = protected_prefix
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not scope["path"].startswith(self._prefix):
+        if scope["type"] not in ("http", "websocket") or not _route_path(scope).startswith(
+            self._prefix
+        ):
             await self.app(scope, receive, send)
+            return
+
+        if scope["type"] == "websocket":
+            # Webhooks are HTTP only: fail closed for any other protocol under the prefix.
+            await send({"type": "websocket.close", "code": 1008})
             return
 
         provided = b""
@@ -47,6 +54,15 @@ class WebhookSecretMiddleware:
             return
 
         await self.app(scope, receive, send)
+
+
+def _route_path(scope: Scope) -> str:
+    """Path as the router sees it (servers may prepend `root_path` to `scope["path"]`)."""
+    path: str = scope["path"]
+    root_path: str = scope.get("root_path", "")
+    if root_path and path.startswith(root_path):
+        return path[len(root_path) :] or "/"
+    return path
 
 
 async def _send_json(send: Send, status: int, body: dict[str, str]) -> None:

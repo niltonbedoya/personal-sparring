@@ -197,3 +197,50 @@ def test_cli_missing_file_fails_cleanly(tmp_path, capsys):
     )
     assert code == 2
     assert "not found" in capsys.readouterr().err
+
+
+def test_bom_encoded_file_keeps_display_name(tmp_path, capsys):
+    bom_file = tmp_path / "bom.md"
+    bom_file.write_bytes(b"\xef\xbb\xbf" + FIXTURE.read_bytes())
+    assert parse_profile_markdown(bom_file.read_text(encoding="utf-8")).display_name == "LAURA"
+    db_url = f"sqlite:///{(tmp_path / 'bom.db').as_posix()}"
+    assert (
+        import_markdown_profile.main(
+            ["--file", str(bom_file), "--chat-id", "8", "--database-url", db_url]
+        )
+        == 0
+    )
+
+
+def test_duplicate_chronicle_lines_in_one_file_are_imported_once(session):
+    text = (
+        ENGLISH_PROFILE
+        + "\n  - **[2030-01] - Landlord:** Rent dispute settled. *Criterion:* Always in writing.\n"
+    )
+    parsed = parse_profile_markdown(text)
+    import_profile(session, chat_id=909, parsed=parsed, timezone="Europe/Madrid")
+    user = UserDirectory(session).get_by_chat_id(909)
+    people = [e for e in TenantRepository(session, user.id).list_chronicle() if e.person]
+    assert len(people) == 1
+
+
+def test_failed_replace_import_rolls_back_everything(session, parsed_es, monkeypatch):
+    import_profile(session, chat_id=555, parsed=parsed_es, timezone="Europe/Madrid")
+    user_id = UserDirectory(session).get_by_chat_id(555).id
+
+    def explode(self, **kwargs):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(TenantRepository, "import_chronicle_entry", explode)
+    with pytest.raises(RuntimeError):
+        import_profile(
+            session,
+            chat_id=555,
+            parsed=parse_profile_markdown(ENGLISH_PROFILE),
+            timezone="Europe/Madrid",
+            replace=True,
+        )
+    session.expire_all()
+    repo = TenantRepository(session, user_id)
+    assert len(repo.list_fronts()) == 4
+    assert len(repo.list_chronicle()) == 3

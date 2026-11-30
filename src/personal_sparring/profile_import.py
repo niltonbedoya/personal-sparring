@@ -225,7 +225,7 @@ def _parse_chronicle(lines: list[str], category: ChronicleCategory) -> list[Pars
 
 
 def parse_profile_markdown(text: str) -> ParsedProfile:
-    display_name, sections = _split_sections(text)
+    display_name, sections = _split_sections(text.lstrip("﻿"))
     dynamics = sections.get("2.2", [])
     cognitive = next(
         (
@@ -270,7 +270,23 @@ def import_profile(
     user = directory.get_by_chat_id(chat_id) or directory.create_for_chat(
         chat_id, display_name=parsed.display_name, timezone=timezone
     )
-    repo = TenantRepository(session, user.id)
+    repo = TenantRepository(session, user.id, autocommit=False)
+    try:
+        created = _apply_import(repo, parsed, replace=replace)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return ImportSummary(
+        user_id=user.id,
+        fronts=len(parsed.fronts),
+        biases=len(parsed.professional_biases),
+        chronicle_entries=created,
+    )
+
+
+def _apply_import(repo: TenantRepository, parsed: ParsedProfile, *, replace: bool) -> int:
+    """All writes of one import; the caller owns the transaction."""
     if parsed.display_name:
         repo.rename(parsed.display_name)
     if replace:
@@ -308,12 +324,8 @@ def import_profile(
             person=entry.person,
             period=entry.period,
         )
+        existing.add((entry.category, entry.period, entry.title))
         created += 1
 
     repo.set_state(ConversationState.ACTIVE)
-    return ImportSummary(
-        user_id=user.id,
-        fronts=len(parsed.fronts),
-        biases=len(parsed.professional_biases),
-        chronicle_entries=created,
-    )
+    return created
