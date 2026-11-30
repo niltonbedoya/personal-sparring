@@ -1,0 +1,97 @@
+"""Application settings loaded from environment / `.env`.
+
+Secrets have no defaults: the app refuses to start without them (OWASP A05).
+"""
+
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+from typing import Annotated, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+_CHAT_ID = re.compile(r"-?[0-9]+", re.ASCII)
+
+LLMProvider = Literal["anthropic", "gemini", "openrouter", "openai", "ollama", "fake"]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        hide_input_in_errors=True,
+    )
+
+    # --- Security ---
+    webhook_secret: SecretStr = Field(min_length=16)
+    allowed_chat_ids: Annotated[frozenset[int], NoDecode] = Field(min_length=1)
+
+    # --- Persistence ---
+    database_url: str = "sqlite:///data/sparring_local.db"
+    checkpoint_db_path: str = "data/checkpoints.db"
+
+    # --- LLM ---
+    llm_provider: LLMProvider = "anthropic"
+    llm_model: str | None = None
+    llm_temperature: float = Field(default=0.3, ge=0, le=1)
+    llm_timeout_seconds: float = Field(default=60, gt=0)
+    anthropic_api_key: SecretStr | None = None
+    gemini_api_key: SecretStr | None = None
+    openrouter_api_key: SecretStr | None = None
+    openai_api_key: SecretStr | None = None
+    ollama_base_url: str = "http://localhost:11434"
+
+    # --- Outbound (n8n) ---
+    n8n_outbound_webhook_url: str | None = None
+    n8n_outbound_secret: SecretStr | None = None
+    outbound_timeout_seconds: float = Field(default=10, gt=0)
+
+    # --- Scheduling / locale ---
+    timezone: str = "Europe/Madrid"
+    weekly_digest_cron: str = "0 19 * * sun"
+    reminder_poll_seconds: int = Field(default=30, ge=5)
+    enable_scheduler: bool = True
+
+    # --- Observability ---
+    log_level: str = "INFO"
+
+    @field_validator("webhook_secret")
+    @classmethod
+    def _secret_not_blank(cls, value: SecretStr) -> SecretStr:
+        if len(value.get_secret_value().strip()) < 16:
+            raise ValueError("WEBHOOK_SECRET must have at least 16 non-blank characters")
+        return value
+
+    @field_validator("allowed_chat_ids", mode="before")
+    @classmethod
+    def _parse_chat_ids(cls, value: object) -> object:
+        if isinstance(value, int):
+            return frozenset({value})
+        if isinstance(value, str):
+            parts = [part.strip() for part in value.split(",") if part.strip()]
+            if not all(_CHAT_ID.fullmatch(part) for part in parts):
+                raise ValueError("ALLOWED_CHAT_IDS must be a comma-separated list of integers")
+            return frozenset(int(part) for part in parts)
+        return value
+
+    @field_validator("timezone")
+    @classmethod
+    def _validate_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"unknown timezone: {value}") from exc
+        return value
+
+    @property
+    def tz(self) -> ZoneInfo:
+        return ZoneInfo(self.timezone)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()  # type: ignore[call-arg]

@@ -1,0 +1,45 @@
+# Configuration
+
+All settings are read from environment variables or a local `.env` file (never committed).
+Secrets have no defaults: the app refuses to start without them.
+
+| Variable | Required | Default | Purpose |
+|----------|----------|---------|---------|
+| `WEBHOOK_SECRET` | yes | — | Shared secret for the `X-Webhook-Secret` header sent by n8n (>= 16 chars). |
+| `ALLOWED_CHAT_IDS` | yes | — | Comma-separated Telegram chat ids allowed to use the bot. |
+| `DATABASE_URL` | no | `sqlite:///data/sparring_local.db` | SQLModel URL; PostgreSQL also works. |
+| `CHECKPOINT_DB_PATH` | no | `data/checkpoints.db` | LangGraph SQLite checkpointer file. |
+| `LLM_PROVIDER` | no | `anthropic` | `anthropic`, `gemini`, `openrouter`, `openai`, `ollama`, or `fake` (offline). |
+| `LLM_MODEL` | no | provider default | Explicit LiteLLM model name. |
+| `LLM_TEMPERATURE` | no | `0.3` | Sampling temperature. |
+| `LLM_TIMEOUT_SECONDS` | no | `60` | Per-call timeout. |
+| `ANTHROPIC_API_KEY` | per provider | — | Anthropic key. |
+| `GEMINI_API_KEY` | per provider | — | Google Gemini key. |
+| `OPENROUTER_API_KEY` | per provider | — | OpenRouter key. |
+| `OPENAI_API_KEY` | per provider | — | OpenAI key. |
+| `OLLAMA_BASE_URL` | no | `http://localhost:11434` | Local Ollama endpoint. |
+| `N8N_OUTBOUND_WEBHOOK_URL` | for delivery | — | n8n webhook that sends messages to Telegram. |
+| `N8N_OUTBOUND_SECRET` | for delivery | — | Secret sent as `X-Webhook-Secret` to n8n. |
+| `OUTBOUND_TIMEOUT_SECONDS` | no | `10` | Timeout for outbound calls. |
+| `TIMEZONE` | no | `Europe/Madrid` | IANA timezone for reminders and the weekly digest. |
+| `WEEKLY_DIGEST_CRON` | no | `0 19 * * sun` | Crontab (minute hour day month weekday) in `TIMEZONE`. |
+| `REMINDER_POLL_SECONDS` | no | `30` | How often due reminders are checked (>= 5). |
+| `ENABLE_SCHEDULER` | no | `true` | Disable to run without background jobs. |
+| `LOG_LEVEL` | no | `INFO` | Log level for structured JSON logs. |
+
+## Minimal `.env`
+
+```dotenv
+WEBHOOK_SECRET=<long random string>
+ALLOWED_CHAT_IDS=<your telegram chat id>
+LLM_PROVIDER=anthropic
+ANTHROPIC_API_KEY=<your key>
+N8N_OUTBOUND_WEBHOOK_URL=<n8n outbound webhook url>
+N8N_OUTBOUND_SECRET=<long random string>
+```
+
+Generate secrets with:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```

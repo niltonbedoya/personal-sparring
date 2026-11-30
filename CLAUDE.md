@@ -13,7 +13,7 @@ personalize it with their own profile. The repository contains **zero personal d
 1. **Never commit private data.** `docs/private/`, `data/`, `logs/`, `*.db`, `*.sqlite*`, and `.env`
    are ignored and must stay that way. Never weaken `.gitignore`.
 2. **Never commit secrets.** API keys, webhook secrets, and chat IDs live only in `.env`.
-   Only `.env.example` (placeholders, no real values) is versioned.
+   Variables are documented in `docs/configuration.md` (no real values).
 3. **No personal data in source, tests, fixtures, or docs.** Tests use synthetic personas only.
 4. **No cloud persistence, no external telemetry.** Only the minimum context needed for the
    active turn is sent to the LLM provider.
@@ -55,7 +55,7 @@ Telegram ⇄ n8n (connector only) ⇄ FastAPI (auth + whitelist) ⇄ LangGraph c
 personal-sparring/
 ├── CLAUDE.md / AGENTS.md
 ├── pyproject.toml            # uv-managed, Python 3.12+
-├── .env.example
+├── docs/configuration.md     # environment variables
 ├── docker-compose.yml / Dockerfile
 ├── docs/
 │   ├── perfil_ejemplo.template.md        # versioned, agnostic profile template
@@ -146,17 +146,30 @@ Never assume a fixed profession. Alternative: import via `scripts/import_markdow
 
 ## 9. Testing rules
 
-- One RED test per requested rule, observed failing before implementation.
+- **TDD always, no skipped tests.** One RED test per requested rule, observed failing before implementation, inside every phase.
 - Tests go through public interfaces and assert every observable effect (output, status code, persisted rows).
 - No network, no real LLM, no real profile data. Temp DBs live outside the worktree.
 
-## 10. Roadmap
+## 10. Data boundary (what stays local, what goes to the cloud)
 
-- **Phase 0** — Scaffolding, governance, private data (this commit).
-- **Phase 1** — SDD contracts, SQLite models, base security, profile importer.
-- **Phase 2** — TDD red suite (`test_security_owasp.py`, `test_orchestrator_routing.py`, `test_memoria_confirmation.py`, `test_reminder_logic.py`, `test_auditor_gate.py`).
-- **Phase 3** — LangGraph 6-node graph, multi-LLM abstraction, ODD logging → suite green.
-- **Phase 4** — FastAPI webhooks, APScheduler, n8n ⇄ Telegram example workflow.
-- **Phase 5** — RDD audit, docker-compose, private profile import, Telegram end-to-end.
+| Local (source of truth) | Cloud (processing only) |
+|---|---|
+| SQLite: profile, fronts, chronicle, reminders, conversation logs | LLM: intent classification of free text, Case A/B reasoning, onboarding, chronicle drafting, tone audit |
+| LangGraph checkpoints, logs, secrets | Telegram (messages transit its servers) |
+| Deterministic routing (commands, states, callbacks), reminder engine, weekly digest (template, no LLM), structural audit | n8n public endpoint |
 
-Each phase is validated with the user before starting the next one.
+The LLM only receives the minimal context per case (Case A: fronts + professional biases;
+Case B: coping style + relevant chronicle entries; last few turns). Never the full profile.
+
+## 11. Roadmap
+
+Each phase ends with an RDD review and a PR merged to `main` after CI is green.
+
+- **Phase 0** — Scaffolding, governance, private data. ✅
+- **Phase 1** — Foundations: settings, SQLModel models, tenant-scoped repositories, webhook security, sanitized logging, Markdown profile importer, CI.
+- **Phase 2** — Walking skeleton: async webhooks (200 now, reply via n8n), LLM port + FakeLLM + LiteLLM adapter, outbound notifier, minimal graph, Docker, n8n example workflow, CD script.
+- **Phase 3** — Orchestrator: deterministic rules + LLM intent classification, conversation states, per-case context minimization, prompt-injection fencing.
+- **Phase 4** — Specialists: `laboral` (Case A), `personal` (Case B + onboarding), `auditor` (structural + LLM checks, 2 retries).
+- **Phase 5** — Memory: profile/front updates, chronicle proposals, `/bitacora`, `Guardar`/`Descartar` callbacks.
+- **Phase 6** — Reminders engine (DB outbox, retries, catch-up, never silent failure) + weekly digest.
+- **Phase 7** — Deploy to the test server, import the private profile, real-usage smoke test, global RDD.
