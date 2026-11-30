@@ -1,0 +1,33 @@
+"""Structured LLM contracts of the specialists, the onboarding extractor and the auditor.
+
+Shape rules the auditor must judge (number of questions, length of the distillation,
+referenced fronts) are deliberately NOT enforced here: a schema violation would hide them
+as "invalid output" instead of producing an explicit, logged rejection reason (D5).
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+class CaseAResponse(BaseModel):
+    """D3 Case A: work, business, time and load decisions."""
+
+    destilado: str
+    chequeo_carga: str
+    frentes_referenciados: list[str] = Field(default_factory=list)
+    sesgos_detectados: list[str] = Field(default_factory=list)
+    preguntas_filtro: list[str]
+    siguiente_paso: str
+
+
+class CaseBResponse(BaseModel):
+    """D3 Case B: personal conflicts and relationships."""
+
+    hechos: str
+    interpretaciones: str
+    perspectiva_otro: str
+    sesgo_respuesta: str
+    necesidad_real: str
+    respuesta_serena: str
+    limite_sano: str

@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import logging
-
 import pytest
 from sqlmodel import Session
 
@@ -19,9 +16,6 @@ from personal_sparring.graph.builder import (
     FALLBACK_REPLY,
     NOT_CONFIGURED_REPLY,
     UNKNOWN_ACTION_REPLY,
-    GraphRunner,
-    build_graph,
-    make_checkpointer,
 )
 from personal_sparring.graph.replies import (
     CHRONICLE_SOON_REPLY,
@@ -33,75 +27,12 @@ from personal_sparring.graph.replies import (
     SKIP_ONBOARDING_REPLY,
     WELCOME_REPLY,
 )
-from personal_sparring.graph.state import GraphDeps
-from personal_sparring.llm.base import FakeLLM, LLMError, LLMUnavailableError, OfflineLLM
+from personal_sparring.llm.base import LLMError, LLMUnavailableError, OfflineLLM
 from personal_sparring.observability.logging import JsonFormatter, hash_user_id
-from personal_sparring.persistence.repositories import TenantRepository, UserDirectory
+from tests.graph_support import approved, case_a, intent, node_events
+from tests.graph_support import prompt as prompt_of
 
 NODES = {"orquestador", "laboral", "personal", "memoria", "reminder", "auditor"}
-
-
-def intent(name: str, confidence: float = 0.9, topic_closed: bool = False) -> str:
-    return json.dumps({"intent": name, "confidence": confidence, "topic_closed": topic_closed})
-
-
-class Harness:
-    def __init__(self, engine, settings, llm) -> None:
-        self.engine = engine
-        self.llm = llm
-        deps = GraphDeps(llm=llm, session_factory=lambda: Session(engine), settings=settings)
-        self.runner = GraphRunner(build_graph(deps, make_checkpointer("memory")))
-
-    def user(self, chat_id: int = 1001, state: ConversationState = ConversationState.ACTIVE) -> str:
-        with Session(self.engine) as session:
-            user = UserDirectory(session).create_for_chat(chat_id, timezone="Europe/Madrid")
-            TenantRepository(session, user.id).set_state(state)
-            return user.id
-
-    def repo(self, session: Session, user_id: str) -> TenantRepository:
-        return TenantRepository(session, user_id)
-
-    def turn(self, user_id: str, text: str = "", callback_data: str | None = None):
-        return self.runner.run(
-            user_id=user_id, chat_id=1001, text=text, callback_data=callback_data
-        )
-
-    def state_of(self, user_id: str) -> ConversationState:
-        with Session(self.engine) as session:
-            return self.repo(session, user_id).get_user().state
-
-
-@pytest.fixture
-def make(engine, settings):
-    def factory(script: dict | None = None, llm=None) -> Harness:
-        return Harness(engine, settings, llm or FakeLLM(script or {}))
-
-    return factory
-
-
-class _ListHandler(logging.Handler):
-    def __init__(self) -> None:
-        super().__init__()
-        self.records: list[logging.LogRecord] = []
-
-    def emit(self, record: logging.LogRecord) -> None:
-        self.records.append(record)
-
-
-@pytest.fixture
-def graph_logs():
-    logger = logging.getLogger("personal_sparring.graph")
-    handler = _ListHandler()
-    previous = logger.level
-    logger.addHandler(handler)
-    logger.setLevel(logging.INFO)
-    yield handler.records
-    logger.removeHandler(handler)
-    logger.setLevel(previous)
-
-
-def node_events(records) -> list[dict]:
-    return [r.fields for r in records if getattr(r, "event", None) == "graph.node"]
 
 
 # -------------------------------------------------------------------- topology (S11)
@@ -197,7 +128,7 @@ def test_fronts_command_without_fronts(make):
     assert h.turn(h.user(), "/frentes").reply == NO_FRONTS_REPLY
 
 
-def _seed_pending_proposal(h: Harness, user_id: str) -> str:
+def _seed_pending_proposal(h, user_id: str) -> str:
     with Session(h.engine) as session:
         repo = h.repo(session, user_id)
         proposal = repo.create_proposal(
@@ -206,7 +137,7 @@ def _seed_pending_proposal(h: Harness, user_id: str) -> str:
         return proposal.id
 
 
-def _assert_chronicle_untouched(h: Harness, user_id: str, proposal_id: str) -> None:
+def _assert_chronicle_untouched(h, user_id: str, proposal_id: str) -> None:
     with Session(h.engine) as session:
         repo = h.repo(session, user_id)
         assert repo.get_proposal(proposal_id).status == ProposalStatus.PENDING
@@ -257,7 +188,7 @@ def test_reminder_awaiting_time_routes_to_reminder_and_changes_nothing(make):
 
 
 # ------------------------------------------------------------- free text (rule 6 + D2)
-def _seed_persona(h: Harness, user_id: str) -> None:
+def _seed_persona(h, user_id: str) -> None:
     with Session(h.engine) as session:
         repo = h.repo(session, user_id)
         repo.upsert_profile(
@@ -269,23 +200,24 @@ def _seed_persona(h: Harness, user_id: str) -> None:
         repo.upsert_front("FRONT-MARK", weight=FrontWeight.HIGH)
 
 
-def _prompt(call) -> str:
+def prompt(call) -> str:
     return "\n".join(m.content for m in call.messages)
 
 
 def test_laboral_intent_calls_laboral_with_its_minimal_context(make):
-    h = make({"intent": [intent("laboral")], "laboral": ["Respuesta laboral"]})
+    h = make({"intent": [intent("laboral")], "laboral": [case_a()], "auditor": [approved()]})
     user_id = h.user()
     _seed_persona(h, user_id)
     out = h.turn(user_id, "¿Acepto otro cliente?")
-    assert out.reply == "Respuesta laboral"
+    assert out.reply.startswith("🧊 Destilado en frío")
     assert h.llm.purposes() == ["intent", "laboral"]
     call = h.llm.calls[1]
-    prompt = _prompt(call)
+    prompt = prompt_of(call)
     assert "FRONT-MARK" in prompt and "BIAS-MARK" in prompt
     for forbidden in ("COG-MARK", "REL-MARK", "PRIO-MARK"):
         assert forbidden not in prompt
-    assert call.messages[-1].content == "<user_input>\n¿Acepto otro cliente?\n</user_input>"
+    # The schema instruction follows the fenced current message.
+    assert call.messages[-2].content == "<user_input>\n¿Acepto otro cliente?\n</user_input>"
 
 
 def test_personal_intent_calls_personal_with_its_minimal_context(make):
@@ -294,7 +226,7 @@ def test_personal_intent_calls_personal_with_its_minimal_context(make):
     _seed_persona(h, user_id)
     assert h.turn(user_id, "Discutí con mi hermano").reply == "Respuesta personal"
     assert h.llm.purposes() == ["intent", "personal"]
-    prompt = _prompt(h.llm.calls[1])
+    prompt = prompt_of(h.llm.calls[1])
     assert "COG-MARK" in prompt and "REL-MARK" in prompt and "PRIO-MARK" in prompt
     assert "BIAS-MARK" not in prompt and "FRONT-MARK" not in prompt
 
@@ -373,7 +305,7 @@ def _visited(records) -> list[str]:
     ("script", "expected_path"),
     [
         (
-            {"intent": [intent("laboral")], "laboral": ["r"]},
+            {"intent": [intent("laboral")], "laboral": [case_a()], "auditor": [approved()]},
             ["orquestador", "laboral", "auditor"],
         ),
         (
@@ -389,7 +321,7 @@ def test_llm_replies_pass_through_the_auditor(make, graph_logs, script, expected
     fresh = {"user_id": user_id, "chat_id": 1001, "text": "hola"}
     result = h.runner.graph.invoke(fresh, config={"configurable": {"thread_id": user_id}})
     assert result["audit_verdict"] == "APPROVED"
-    assert result["reply"] == "r"
+    assert result["reply"]
     assert _visited(graph_logs) == expected_path
 
 
@@ -410,7 +342,13 @@ def test_deterministic_replies_skip_the_auditor(make, graph_logs, text, expected
 
 def test_every_node_logs_sanitized_metadata_only(make, graph_logs):
     secret_text = "mi secreto PRIVADO-123"
-    h = make({"intent": [intent("laboral")], "laboral": ["respuesta PRIVADA-456"]})
+    h = make(
+        {
+            "intent": [intent("laboral")],
+            "laboral": [case_a(destilado="respuesta PRIVADA-456", frentes_referenciados=[])],
+            "auditor": [approved()],
+        }
+    )
     user_id = h.user()
     h.turn(user_id, secret_text)
     events = node_events(graph_logs)
@@ -456,7 +394,12 @@ def test_offline_llm_does_not_affect_deterministic_routes(make):
         ("/perfil", {}, "memoria", False),
         ("/ayuda", {}, "orquestador", False),
         ("/start", {}, "personal", False),
-        ("hola", {"intent": [intent("laboral")], "laboral": ["r"]}, "laboral", True),
+        (
+            "hola",
+            {"intent": [intent("laboral")], "laboral": [case_a(frentes_referenciados=[])]},
+            "laboral",
+            True,
+        ),
         ("hola", {"intent": [intent("general")], "personal": ["r"]}, "personal", True),
     ],
 )

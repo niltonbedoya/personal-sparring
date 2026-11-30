@@ -6,6 +6,7 @@ These never touch the LLM. Phase placeholders are replaced by later phases.
 from __future__ import annotations
 
 from personal_sparring.domain.models import ActiveFront, FrontWeight, UserProfile
+from personal_sparring.graph.schemas import CaseAResponse
 
 WELCOME_REPLY = (
     "👋 ¡Hola! Soy tu sparring cognitivo: te ayudo a pensar decisiones de trabajo y "
@@ -103,3 +104,38 @@ def fronts_summary(fronts: list[ActiveFront]) -> str:
             parts.append(f"próximo hito: {_short(front.next_milestone)}")
         lines.append(f"• {front.name} — " + " · ".join(parts))
     return "\n".join(lines)
+
+
+# --------------------------------------------------------- specialist rendering (D3)
+CASE_A_HEADINGS = (
+    "🧊 Destilado en frío",
+    "⚖️ Chequeo de carga y sesgos",
+    "❓ 3 preguntas filtro",
+    "👣 Siguiente paso mínimo",
+)
+
+
+def _clean(text: str) -> str:
+    return text.strip()
+
+
+def render_case_a(answer: CaseAResponse) -> str:
+    """Deterministic 4-block layout; the LLM only fills the fields."""
+    check = [_clean(answer.chequeo_carga)]
+    fronts = [f.strip() for f in answer.frentes_referenciados if f.strip()]
+    biases = [b.strip() for b in answer.sesgos_detectados if b.strip()]
+    if fronts:
+        check.append("Frentes implicados: " + ", ".join(fronts))
+    if biases:
+        check.append("Sesgos detectados: " + "; ".join(biases))
+    questions = [
+        f"{number}. {_clean(question)}"
+        for number, question in enumerate(answer.preguntas_filtro, start=1)
+    ]
+    blocks = [
+        (CASE_A_HEADINGS[0], _clean(answer.destilado)),
+        (CASE_A_HEADINGS[1], "\n".join(check)),
+        (CASE_A_HEADINGS[2], "\n".join(questions)),
+        (CASE_A_HEADINGS[3], _clean(answer.siguiente_paso)),
+    ]
+    return "\n\n".join(f"{heading}\n{body}" for heading, body in blocks)

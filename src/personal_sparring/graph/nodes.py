@@ -22,7 +22,9 @@ from personal_sparring.graph.routing import (
     classify_intent,
     decision_from_intent,
     route_turn,
+    structured_or_none,
 )
+from personal_sparring.graph.schemas import CaseAResponse
 from personal_sparring.graph.state import GraphDeps, TurnState
 from personal_sparring.observability.logging import hash_user_id, log_event
 from personal_sparring.persistence.repositories import TenantRepository
@@ -31,6 +33,7 @@ logger = logging.getLogger("personal_sparring.graph")
 
 UNKNOWN_ACTION_REPLY = "No reconozco esa acción. Escríbeme lo que necesites."
 APPROVED = "APPROVED"
+CASE_A = "case_a"
 END_ROUTE = "end"
 
 NodeFn = Callable[[TurnState], TurnState]
@@ -101,7 +104,14 @@ class Nodes:
                 TenantRepository(session, state["user_id"]), current_text=text
             )
         messages = context.to_messages(LABORAL_SYSTEM_PROMPT, text)
-        return {"reply": self.deps.llm.complete(messages, purpose="laboral"), "needs_audit": True}
+        answer = structured_or_none(self.deps.llm, messages, CaseAResponse, purpose="laboral")
+        return {
+            "reply": replies.render_case_a(answer) if answer else "",
+            "reply_kind": CASE_A,
+            "structured": answer.model_dump() if answer else None,
+            "attempt": state.get("attempt", 0) + 1,
+            "needs_audit": True,
+        }
 
     # --------------------------------------------------------------------- personal
     def personal(self, state: TurnState) -> TurnState:

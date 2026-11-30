@@ -15,6 +15,7 @@ from personal_sparring.llm.base import FakeLLM
 from personal_sparring.notifier import RecordingNotifier
 from personal_sparring.persistence.repositories import TenantRepository, UserDirectory
 from tests.conftest import ALLOWED_CHAT, TEST_SECRET
+from tests.graph_support import approved, case_a
 
 HEADERS = {"X-Webhook-Secret": TEST_SECRET}
 PROFILE_VALUES = ("COG-MARK", "REL-MARK", "PRIO-MARK", "ROLE-MARK", "BIAS-MARK")
@@ -60,7 +61,7 @@ def prompt_of(call) -> str:
 
 def test_profile_dump_never_reaches_the_laboral_llm(settings):
     _app, client, llm, notifier = setup(
-        settings, {"intent": [intent("laboral")], "laboral": ["consejo laboral"]}
+        settings, {"intent": [intent("laboral")], "laboral": [case_a()], "auditor": [approved()]}
     )
     post(client, 1, "/perfil")
     assert "COG-MARK" in notifier.sent[0].text  # the user did see their profile
@@ -102,7 +103,7 @@ def test_llm_conversation_turns_still_appear_in_history(settings):
 
 def test_assistant_logs_record_the_producing_node(settings):
     app, client, _llm, _notifier = setup(
-        settings, {"intent": [intent("laboral")], "laboral": ["consejo"]}
+        settings, {"intent": [intent("laboral")], "laboral": [case_a()], "auditor": [approved()]}
     )
     post(client, 1, "/perfil")
     post(client, 2, "¿Acepto otro cliente?")

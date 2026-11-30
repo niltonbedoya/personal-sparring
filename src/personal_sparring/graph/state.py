@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from sqlmodel import Session
 
@@ -25,7 +25,13 @@ class TurnState(TypedDict, total=False):
     action: str  # routing.Action value: the mode the target node runs in
     intent: str | None  # LLM intent when free text was classified
     topic_closed: bool  # LLM signal that the topic is settled (used by Phase 5)
-    needs_audit: bool  # True when the reply was produced by the LLM
+    needs_audit: bool  # True when the reply was produced by the LLM (and must be audited)
+    reply_kind: str  # "case_a" | "case_b" | "general" for LLM replies (selects audit checks)
+    structured: dict[str, Any] | None  # the specialist's structured answer (None if invalid)
+    attempt: int  # specialist attempts made this turn (1 + retries)
+    audit_reasons: list[str]  # reasons of the last rejection, fed back to the specialist
+    audit_retry: bool  # the auditor sends the turn back to the specialist
+    audit_degraded: bool  # the auditor LLM failed: deterministic checks only
     audit_verdict: str | None
     reply_node: str  # node that produced `reply` (set by the node instrumentation)
     reply: str

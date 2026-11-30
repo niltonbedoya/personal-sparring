@@ -181,22 +181,31 @@ class _ProviderCallTracker:
             raise
 
 
-def classify_intent(llm: LLMClient, text: str) -> IntentClassification | None:
-    """Classify free text; None when the model answered but its output was unusable.
+def structured_or_none[T: BaseModel](
+    llm: LLMClient, messages: Sequence[Message], schema: type[T], *, purpose: str
+) -> T | None:
+    """`complete_structured`, but None when the model answered with unusable output.
 
     Provider failures (`LLMUnavailableError` or any `LLMError` raised by the call itself)
-    propagate, so the runner answers with its fallback instead of making a second call
-    to a provider that is down. Only the current message is sent: classification needs
-    no profile data.
+    propagate, so callers never make a second call to a provider that is down.
     """
-    messages = [Message("system", INTENT_SYSTEM_PROMPT), Message("user", fence_user_input(text))]
     tracker = _ProviderCallTracker(llm)
     try:
-        return complete_structured(tracker, messages, IntentClassification, purpose="intent")
+        return complete_structured(tracker, messages, schema, purpose=purpose)
     except LLMError:
         if tracker.provider_failed:
             raise
         return None  # invalid structured output after the repair attempt
+
+
+def classify_intent(llm: LLMClient, text: str) -> IntentClassification | None:
+    """Classify free text; None when the model answered but its output was unusable.
+
+    Provider failures propagate (see `structured_or_none`) so the runner answers with its
+    fallback. Only the current message is sent: classification needs no profile data.
+    """
+    messages = [Message("system", INTENT_SYSTEM_PROMPT), Message("user", fence_user_input(text))]
+    return structured_or_none(llm, messages, IntentClassification, purpose="intent")
 
 
 def decision_from_intent(classification: IntentClassification | None) -> RouteDecision:
