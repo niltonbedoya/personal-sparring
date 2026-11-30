@@ -131,3 +131,21 @@ def test_pending_awaiting_time_reminder_routes_to_reminder():
 def test_plain_free_text_needs_llm_classification():
     decision = route("¿Acepto el nuevo proyecto?")
     assert decision == RouteDecision(Target.CLASSIFY, Action.CLASSIFY)
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("/bitácora", RouteDecision(Target.MEMORIA, Action.CHRONICLE_COMMAND)),
+        ("/BITÁCORA@MiSparringBot", RouteDecision(Target.MEMORIA, Action.CHRONICLE_COMMAND)),
+        ("/recordatórios", RouteDecision(Target.REMINDER, Action.REMINDERS_COMMAND)),
+        ("/ayúda", RouteDecision(Target.REPLY, Action.HELP)),
+    ],
+)
+def test_accented_commands_match_their_plain_form(command, expected):
+    assert route(command) == expected
+
+
+def test_accented_skip_during_onboarding():
+    decision = route("/sáltar", state=ONBOARDING)
+    assert decision == RouteDecision(Target.PERSONAL, Action.SKIP_ONBOARDING)

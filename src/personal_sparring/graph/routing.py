@@ -84,20 +84,24 @@ _NO_WORDS = frozenset({"descartar", "no"})
 NEEDS_CLASSIFICATION = RouteDecision(Target.CLASSIFY, Action.CLASSIFY)
 
 
-def normalize_word(text: str) -> str:
-    """Casefold, strip accents and surrounding punctuation/whitespace ("Sí." -> "si")."""
+def fold(text: str) -> str:
+    """Casefold and strip accents ("BITÁCORA" -> "bitacora")."""
     decomposed = unicodedata.normalize("NFKD", text.casefold())
-    plain = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
-    return plain.strip(string.whitespace + string.punctuation + "¡¿")
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def normalize_word(text: str) -> str:
+    """Fold and strip surrounding punctuation/whitespace ("Sí." -> "si")."""
+    return fold(text).strip(string.whitespace + string.punctuation + "¡¿")
 
 
 def parse_command(text: str) -> str | None:
-    """Return the lower-cased command (without any `@botname` suffix) or None."""
+    """Return the folded command (without any `@botname` suffix) or None."""
     stripped = text.strip()
     if not stripped.startswith("/"):
         return None
     head = stripped.split(maxsplit=1)[0]
-    return head.split("@", 1)[0].casefold()
+    return fold(head.split("@", 1)[0])
 
 
 def route_turn(
