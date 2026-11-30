@@ -27,6 +27,7 @@ class TurnState(TypedDict, total=False):
     topic_closed: bool  # LLM signal that the topic is settled (used by Phase 5)
     needs_audit: bool  # True when the reply was produced by the LLM
     audit_verdict: str | None
+    reply_node: str  # node that produced `reply` (set by the node instrumentation)
     reply: str
     buttons: list[dict[str, str]]
 
@@ -38,7 +39,19 @@ class GraphDeps:
     settings: Settings
 
 
+FIXED_REPLY_SUFFIX = "/static"
+RUNNER_NODE = "runner"  # fallback replies produced by the runner itself
+
+
 @dataclass(frozen=True)
 class TurnOutput:
     reply: str
     buttons: list[dict[str, str]]
+    node: str = RUNNER_NODE  # graph node that produced the reply
+    llm_generated: bool = False
+
+    @property
+    def log_node(self) -> str:
+        """Value stored in `ConversationLog.node`: the bare node name only for LLM replies,
+        so history can replay conversation turns and skip deterministic dumps."""
+        return self.node if self.llm_generated else f"{self.node}{FIXED_REPLY_SUFFIX}"

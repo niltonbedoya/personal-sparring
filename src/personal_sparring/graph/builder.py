@@ -19,7 +19,7 @@ from personal_sparring.graph.nodes import (
     Nodes,
     instrumented,
 )
-from personal_sparring.graph.state import GraphDeps, TurnOutput, TurnState
+from personal_sparring.graph.state import RUNNER_NODE, GraphDeps, TurnOutput, TurnState
 from personal_sparring.llm.base import LLMUnavailableError
 from personal_sparring.observability.logging import hash_user_id, log_event
 
@@ -104,12 +104,20 @@ class GraphRunner:
             # drop them to bound growth and keep raw text out of long-term storage.
             self.graph.checkpointer.delete_thread(user_id)
             result = self.graph.invoke(fresh, config={"configurable": {"thread_id": user_id}})
-            reply = result.get("reply") or FALLBACK_REPLY
-            buttons = result.get("buttons") or []
+            if result.get("reply"):
+                output = TurnOutput(
+                    reply=result["reply"],
+                    buttons=result.get("buttons") or [],
+                    node=result.get("reply_node") or RUNNER_NODE,
+                    llm_generated=bool(result.get("needs_audit")),
+                )
+            else:
+                output = TurnOutput(reply=FALLBACK_REPLY, buttons=[])
         except LLMUnavailableError:
-            outcome, reply, buttons = "llm_unavailable", NOT_CONFIGURED_REPLY, []
+            outcome, output = "llm_unavailable", TurnOutput(reply=NOT_CONFIGURED_REPLY, buttons=[])
         except Exception as exc:  # noqa: BLE001 - never crash the turn; log type only
-            outcome, reply, buttons = f"error:{type(exc).__name__}", FALLBACK_REPLY, []
+            outcome = f"error:{type(exc).__name__}"
+            output = TurnOutput(reply=FALLBACK_REPLY, buttons=[])
         log_event(
             logger,
             "graph.turn",
@@ -118,4 +126,4 @@ class GraphRunner:
             duration_ms=round((time.perf_counter() - started) * 1000),
             text_len=len(text),
         )
-        return TurnOutput(reply=reply, buttons=buttons)
+        return output

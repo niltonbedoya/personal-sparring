@@ -28,6 +28,8 @@ PEOPLE_DYNAMICS_LIMIT = 5
 COGNITIVE_STYLE_MAX_CHARS = 1500
 RELATIONAL_DYNAMICS_MAX_CHARS = 1500
 LIFE_PRIORITIES_MAX_CHARS = 800
+# Nodes whose replies are LLM conversation (see `TurnOutput.log_node`).
+LLM_REPLY_NODES = frozenset({"laboral", "personal"})
 
 
 @dataclass(frozen=True)
@@ -61,9 +63,14 @@ def truncate(text: str, limit: int) -> str:
 
 
 def recent_history(repo: TenantRepository, *, turns: int, current_text: str) -> tuple[Turn, ...]:
-    """Last `turns` logged messages, excluding the current one (already logged by the
-    service before the graph runs), each truncated to `TURN_MAX_CHARS`."""
-    logs = repo.recent_logs(turns + 1)
+    """Last `turns` conversational messages, each truncated to `TURN_MAX_CHARS`.
+
+    Only free user text and LLM replies count: commands and deterministic replies (profile
+    and fronts dumps, help, placeholders) are skipped, otherwise they would smuggle fields
+    outside the case whitelist into the prompt. The current message (already logged by
+    the service before the graph runs) is excluded.
+    """
+    logs = repo.recent_conversation(turns + 1, assistant_nodes=LLM_REPLY_NODES)
     if logs and current_text and logs[-1].role == "user" and logs[-1].content == current_text:
         logs = logs[:-1]
     return tuple(

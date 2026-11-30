@@ -435,3 +435,30 @@ def test_offline_llm_does_not_affect_deterministic_routes(make):
     user_id = h.user(state=ConversationState.ONBOARDING)
     assert h.turn(user_id, "hola").reply == WELCOME_REPLY
     assert h.turn(user_id, "/ayuda").reply == HELP_REPLY
+
+
+@pytest.mark.parametrize(
+    ("text", "script", "node", "llm_generated"),
+    [
+        ("/perfil", {}, "memoria", False),
+        ("/ayuda", {}, "orquestador", False),
+        ("/start", {}, "personal", False),
+        ("hola", {"intent": [intent("laboral")], "laboral": ["r"]}, "laboral", True),
+        ("hola", {"intent": [intent("general")], "personal": ["r"]}, "personal", True),
+    ],
+)
+def test_runner_reports_which_node_produced_the_reply(make, text, script, node, llm_generated):
+    h = make(script)
+    out = h.turn(h.user(), text)
+    assert (out.node, out.llm_generated) == (node, llm_generated)
+    assert (out.log_node == node) is llm_generated
+
+
+def test_runner_fallback_is_not_marked_as_llm_reply(make):
+    def boom(_messages):
+        raise RuntimeError("x")
+
+    h = make({"intent": [intent("laboral")], "laboral": boom})
+    out = h.turn(h.user(), "hola")
+    assert out.reply == FALLBACK_REPLY
+    assert out.llm_generated is False

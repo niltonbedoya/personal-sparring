@@ -10,11 +10,11 @@ approval) or `import_chronicle_entry` (explicit user import of their own profile
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import update
+from sqlalchemy import and_, func, not_, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
@@ -196,6 +196,27 @@ class TenantRepository:
         stmt = (
             select(ConversationLog)
             .where(ConversationLog.user_id == self.user_id)
+            .order_by(col(ConversationLog.id).desc())
+            .limit(limit)
+        )
+        return list(reversed(self.session.exec(stmt).all()))
+
+    def recent_conversation(
+        self, limit: int, *, assistant_nodes: Collection[str]
+    ) -> list[ConversationLog]:
+        """Last `limit` conversational logs, oldest first: user messages that are not
+        commands, and assistant replies whose `node` is one of `assistant_nodes`."""
+        is_user_text = and_(
+            col(ConversationLog.role) == "user",
+            not_(func.ltrim(col(ConversationLog.content)).startswith("/")),
+        )
+        is_assistant_reply = and_(
+            col(ConversationLog.role) == "assistant",
+            col(ConversationLog.node).in_(list(assistant_nodes)),
+        )
+        stmt = (
+            select(ConversationLog)
+            .where(ConversationLog.user_id == self.user_id, or_(is_user_text, is_assistant_reply))
             .order_by(col(ConversationLog.id).desc())
             .limit(limit)
         )

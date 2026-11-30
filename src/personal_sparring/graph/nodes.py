@@ -44,7 +44,10 @@ def instrumented(name: str, fn: NodeFn) -> NodeFn:
         started = time.perf_counter()
         outcome = "ok"
         try:
-            return fn(state)
+            result = fn(state)
+            if "reply" in result:
+                result = {**result, "reply_node": name}
+            return result
         except Exception as exc:
             outcome = f"error:{type(exc).__name__}"
             raise
