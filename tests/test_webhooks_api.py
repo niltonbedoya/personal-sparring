@@ -1,4 +1,4 @@
-"""Walking skeleton: async webhooks -> graph -> outbound reply via n8n."""
+"""Async webhooks -> 6-node graph -> outbound reply via n8n."""
 
 from __future__ import annotations
 
@@ -8,15 +8,26 @@ from sqlmodel import Session, select
 
 from personal_sparring.api.app import create_app
 from personal_sparring.domain.models import ConversationLog, ConversationState, User
+from personal_sparring.graph.replies import HELP_REPLY, SKIP_ONBOARDING_REPLY, WELCOME_REPLY
 from personal_sparring.llm.base import FakeLLM, LLMError, OfflineLLM
 from personal_sparring.notifier import RecordingNotifier
+from personal_sparring.persistence.repositories import TenantRepository, UserDirectory
 from tests.conftest import ALLOWED_CHAT, TEST_SECRET
 
 HEADERS = {"X-Webhook-Secret": TEST_SECRET}
+GENERAL_INTENT = '{"intent": "general", "confidence": 0.9, "topic_closed": false}'
 
 
 def message(update_id: int = 1, text: str = "Hola", chat_id: int = ALLOWED_CHAT) -> dict:
     return {"update_id": update_id, "chat_id": chat_id, "text": text, "from_name": "Tester"}
+
+
+def activate(app, chat_id: int = ALLOWED_CHAT) -> str:
+    """Create a user that already finished onboarding (free text goes to the LLM)."""
+    with Session(app.state.container.engine) as session:
+        user = UserDirectory(session).create_for_chat(chat_id, timezone="Europe/Madrid")
+        TenantRepository(session, user.id).set_state(ConversationState.ACTIVE)
+        return user.id
 
 
 @pytest.fixture
@@ -26,7 +37,9 @@ def notifier() -> RecordingNotifier:
 
 @pytest.fixture
 def llm() -> FakeLLM:
-    return FakeLLM({"personal": lambda msgs: "Respuesta de prueba"})
+    return FakeLLM(
+        {"intent": lambda msgs: GENERAL_INTENT, "personal": lambda msgs: "Respuesta de prueba"}
+    )
 
 
 @pytest.fixture
@@ -47,7 +60,8 @@ def test_health(client):
     assert client.get("/health").json() == {"status": "ok"}
 
 
-def test_message_is_accepted_and_reply_is_sent_via_notifier(client, notifier):
+def test_message_is_accepted_and_reply_is_sent_via_notifier(app, client, llm, notifier):
+    activate(app)
     response = client.post("/webhook/telegram", json=message(), headers=HEADERS)
     assert response.status_code == 200
     assert response.json() == {"status": "accepted"}
@@ -57,9 +71,10 @@ def test_message_is_accepted_and_reply_is_sent_via_notifier(client, notifier):
     assert sent.text == "Respuesta de prueba"
     assert sent.kind == "reply"
     assert sent.idempotency_key == "reply:1"
+    assert llm.purposes() == ["intent", "personal"]
 
 
-def test_first_message_creates_user_in_onboarding_and_logs_both_turns(app, client):
+def test_first_message_creates_user_in_onboarding_and_logs_both_turns(app, client, llm):
     client.post("/webhook/telegram", json=message(), headers=HEADERS)
     with db_session(app) as session:
         user = session.exec(select(User).where(User.telegram_chat_id == ALLOWED_CHAT)).one()
@@ -68,8 +83,29 @@ def test_first_message_creates_user_in_onboarding_and_logs_both_turns(app, clien
     assert user.display_name == "Tester"
     assert [(log.role, log.content) for log in logs] == [
         ("user", "Hola"),
-        ("assistant", "Respuesta de prueba"),
+        ("assistant", WELCOME_REPLY),
     ]
+    assert llm.calls == []
+
+
+def test_skip_then_free_text_reaches_the_llm_end_to_end(app, client, llm, notifier):
+    client.post("/webhook/telegram", json=message(update_id=1, text="/saltar"), headers=HEADERS)
+    client.post("/webhook/telegram", json=message(update_id=2, text="¿Qué hago?"), headers=HEADERS)
+    assert [m.text for m in notifier.sent] == [SKIP_ONBOARDING_REPLY, "Respuesta de prueba"]
+    with db_session(app) as session:
+        user = session.exec(select(User).where(User.telegram_chat_id == ALLOWED_CHAT)).one()
+    assert user.state == ConversationState.ACTIVE
+    # The current message is sent once (fenced, last), never duplicated through history.
+    personal_call = llm.calls[-1]
+    prompt = "\n".join(m.content for m in personal_call.messages)
+    assert prompt.count("¿Qué hago?") == 1
+    assert personal_call.messages[-1].content == "<user_input>\n¿Qué hago?\n</user_input>"
+
+
+def test_help_command_end_to_end(client, llm, notifier):
+    client.post("/webhook/telegram", json=message(text="/ayuda"), headers=HEADERS)
+    assert notifier.sent[0].text == HELP_REPLY
+    assert llm.calls == []
 
 
 def test_missing_secret_is_rejected_without_processing(client, notifier):
@@ -86,12 +122,13 @@ def test_non_whitelisted_chat_is_forbidden_and_not_stored(app, client, notifier)
         assert session.exec(select(User)).all() == []
 
 
-def test_duplicate_update_is_processed_once(client, llm, notifier):
+def test_duplicate_update_is_processed_once(app, client, llm, notifier):
+    activate(app)
     first = client.post("/webhook/telegram", json=message(update_id=7), headers=HEADERS)
     second = client.post("/webhook/telegram", json=message(update_id=7), headers=HEADERS)
     assert first.json() == {"status": "accepted"}
     assert second.json() == {"status": "duplicate"}
-    assert len(llm.calls) == 1
+    assert llm.purposes() == ["intent", "personal"]
     assert len(notifier.sent) == 1
 
 
@@ -112,9 +149,9 @@ def test_overlong_text_is_rejected(client):
 
 
 def test_offline_llm_replies_with_configuration_notice(settings, notifier):
-    client = TestClient(
-        create_app(settings, llm=OfflineLLM(), notifier=notifier, checkpointer="memory")
-    )
+    app = create_app(settings, llm=OfflineLLM(), notifier=notifier, checkpointer="memory")
+    activate(app)
+    client = TestClient(app)
     client.post("/webhook/telegram", json=message(), headers=HEADERS)
     assert "no está configurado" in notifier.sent[0].text
 
@@ -123,11 +160,14 @@ def test_llm_failure_replies_with_safe_fallback(settings, notifier):
     def boom(_msgs):
         raise LLMError("provider down")
 
-    client = TestClient(
-        create_app(
-            settings, llm=FakeLLM({"personal": boom}), notifier=notifier, checkpointer="memory"
-        )
+    app = create_app(
+        settings,
+        llm=FakeLLM({"intent": boom, "personal": boom}),
+        notifier=notifier,
+        checkpointer="memory",
     )
+    activate(app)
+    client = TestClient(app)
     response = client.post("/webhook/telegram", json=message(), headers=HEADERS)
     assert response.status_code == 200
     assert "No he podido procesar" in notifier.sent[0].text

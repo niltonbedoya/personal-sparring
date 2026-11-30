@@ -21,15 +21,8 @@ LANGUAGE_RULE = "Always answer in the same language the user writes in (Spanish 
 
 
 def fence_user_input(text: str) -> str:
-    cleaned = _TAG.sub("[filtered-tag]", text)
+    cleaned = neutralize_tags(text)
     return f"<user_input>\n{cleaned}\n</user_input>"
-
-
-SKELETON_SYSTEM_PROMPT = (
-    "You are personal-sparring, a direct, non-complacent cognitive sparring partner. "
-    "Answer briefly and honestly. "
-    f"{UNTRUSTED_INPUT_RULE} {LANGUAGE_RULE}"
-)
 
 
 def neutralize_tags(text: str) -> str:
