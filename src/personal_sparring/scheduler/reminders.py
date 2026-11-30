@@ -70,7 +70,7 @@ class DispatchReport:
     sent: int = 0
     retried: int = 0
     failed: int = 0
-    skipped: int = 0  # claimed by an overlapping run first
+    skipped: int = 0  # claimed by an overlapping run first, or chat not whitelisted
     errors: int = 0  # unexpected errors (a user or a reminder that could not be processed)
 
 
@@ -148,6 +148,11 @@ def _dispatch_user(
     if not due:
         return
     user = repo.get_user()
+    if user.telegram_chat_id not in settings.allowed_chat_ids:
+        # Only whitelisted chats are served; the reminder stays pending in case it is re-allowed.
+        report.skipped += len(due)
+        log_event(logger, "reminder.skipped_not_whitelisted", user=hash_user_id(repo.user_id))
+        return
     zone = zone_or(user.timezone, settings.tz)
     for item in due:
         try:

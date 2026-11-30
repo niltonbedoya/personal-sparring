@@ -12,6 +12,8 @@ services:
     environment:
       DATABASE_URL: sqlite:////app/data/sparring_local.db
       CHECKPOINT_DB_PATH: /app/data/checkpoints.db
+      # The root filesystem is read-only: give libraries a writable HOME for caches.
+      HOME: /tmp
     volumes:
       - sparring-data:/app/data
     ports:

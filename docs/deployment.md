@@ -45,7 +45,8 @@ Create `apps/personal-sparring/.env` on the server (see [configuration.md](confi
 4. Deliveries are deduplicated by `idempotency_key` (workflow static data, 24 h), so an API
    retry after a slow Telegram call does not send the message twice. Static data only
    persists for the active (production) workflow.
-5. The API sends at most two inline buttons per message (`Guardar` / `Descartar`).
+5. Messages carry either no buttons or exactly two (`Guardar` / `Descartar`), which the
+   workflow renders as one fixed row.
 6. Activate the workflow. Telegram needs n8n to be reachable over public HTTPS.
 
 ## Exposing only n8n's webhooks to Telegram
@@ -94,7 +95,8 @@ The script refuses to deploy a commit whose CI run did not succeed, replaces the
 ## Importing a private profile into the container
 
 The container filesystem is read-only, so stream the file through stdin (it never touches
-the server disk inside the container):
+the server disk inside the container). `--replace` deletes **all** the user's active fronts
+(also those added in chat) before importing; chronicle entries approved in chat are kept.
 
 ```bash
 docker exec -i personal-sparring-api python scripts/import_markdown_profile.py \

@@ -6,6 +6,7 @@ import json
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from personal_sparring.notifier import (
     Button,
@@ -43,7 +44,10 @@ def test_send_posts_json_with_secret_header_and_buttons():
         text="Hola",
         kind="reply",
         idempotency_key="reply:1",
-        buttons=[Button(text="Guardar", callback_data="chronicle:save:abc")],
+        buttons=[
+            Button(text="Guardar", callback_data="chronicle:save:abc"),
+            Button(text="Descartar", callback_data="chronicle:discard:abc"),
+        ],
     )
     make_notifier(handler).send(message)
 
@@ -53,7 +57,18 @@ def test_send_posts_json_with_secret_header_and_buttons():
     assert seen["body"]["text"] == "Hola"
     assert seen["body"]["kind"] == "reply"
     assert seen["body"]["idempotency_key"] == "reply:1"
-    assert seen["body"]["buttons"] == [{"text": "Guardar", "callback_data": "chronicle:save:abc"}]
+    assert seen["body"]["buttons"] == [
+        {"text": "Guardar", "callback_data": "chronicle:save:abc"},
+        {"text": "Descartar", "callback_data": "chronicle:discard:abc"},
+    ]
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_outbound_buttons_must_be_exactly_two_for_the_n8n_keyboard(count):
+    """The n8n workflow renders a fixed two-button row; any other count would fail there."""
+    buttons = [Button(text=f"b{i}", callback_data=f"x:{i}") for i in range(count)]
+    with pytest.raises(ValidationError):
+        OutboundMessage(chat_id=1, text="t", idempotency_key="k", buttons=buttons)
 
 
 def test_send_retries_transient_failures_then_succeeds():

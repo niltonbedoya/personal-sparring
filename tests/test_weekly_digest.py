@@ -14,6 +14,7 @@ from sqlmodel import Session, select
 
 from personal_sparring.domain.models import (
     ChronicleCategory,
+    ConversationState,
     DigestRun,
     FrontWeight,
     ReminderStatus,
@@ -47,9 +48,12 @@ def scheduler_logs():
     logger.setLevel(previous)
 
 
-def user(engine, chat_id: int = CHAT_A) -> str:
+def user(engine, chat_id: int = CHAT_A, *, active: bool = True) -> str:
     with Session(engine) as session:
-        return UserDirectory(session).create_for_chat(chat_id, timezone="Europe/Madrid").id
+        user_id = UserDirectory(session).create_for_chat(chat_id, timezone="Europe/Madrid").id
+        if active:
+            TenantRepository(session, user_id).set_state(ConversationState.ACTIVE)
+        return user_id
 
 
 def run(now, factory, notifier, settings, **kwargs):
@@ -271,3 +275,21 @@ def test_logs_carry_no_private_data(engine, factory, settings, scheduler_logs):
     dumped = repr([(r.getMessage(), getattr(r, "fields", {})) for r in scheduler_logs])
     assert "PRIVATE-FRONT" not in dumped
     assert user_id not in dumped
+
+
+def test_digest_is_not_sent_to_chats_removed_from_the_whitelist(engine, factory, settings):
+    """CLAUDE.md §7: only ALLOWED_CHAT_IDS are served, also by background jobs."""
+    user(engine, chat_id=3003)  # not in settings.allowed_chat_ids
+    user(engine)
+    notifier = RecordingNotifier()
+    run(NOW, factory, notifier, settings)
+    assert [m.chat_id for m in notifier.sent] == [CHAT_A]
+    assert len(runs(engine)) == 1
+
+
+def test_digest_is_not_sent_to_users_still_in_onboarding(engine, factory, settings):
+    user(engine, active=False)
+    user(engine, chat_id=CHAT_B)
+    notifier = RecordingNotifier()
+    run(NOW, factory, notifier, settings)
+    assert [m.chat_id for m in notifier.sent] == [CHAT_B]

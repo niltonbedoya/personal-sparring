@@ -42,8 +42,8 @@ class OutboundMessage(BaseModel):
     text: str
     kind: Literal["reply", "reminder", "digest", "system"] = "reply"
     idempotency_key: str = Field(min_length=1, max_length=200)
-    # The n8n workflow renders up to two inline buttons in a single row.
-    buttons: list[Button] | None = Field(default=None, max_length=2)
+    # The n8n workflow renders exactly two inline buttons in a single row.
+    buttons: list[Button] | None = Field(default=None, min_length=2, max_length=2)
 
     @field_validator("text")
     @classmethod

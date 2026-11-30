@@ -19,7 +19,7 @@ from sqlmodel import Session, select
 
 from personal_sparring.api.app import create_app
 from personal_sparring.config import Settings
-from personal_sparring.domain.models import Reminder
+from personal_sparring.domain.models import ConversationState, Reminder
 from personal_sparring.llm.base import FakeLLM
 from personal_sparring.notifier import RecordingNotifier
 from personal_sparring.persistence.repositories import TenantRepository, UserDirectory
@@ -65,6 +65,7 @@ def scheduler_for(factory, notifier, settings, now=NOW):
 def due_reminder(engine) -> str:
     with Session(engine) as session:
         user = UserDirectory(session).create_for_chat(ALLOWED_CHAT, timezone="Europe/Madrid")
+        TenantRepository(session, user.id).set_state(ConversationState.ACTIVE)
         return (
             TenantRepository(session, user.id)
             .create_reminder(task="llamar", due_at=NOW, notify_at=NOW - timedelta(minutes=1))
@@ -280,5 +281,8 @@ def test_reminder_job_passes_its_clock_to_the_dispatcher(engine, factory, settin
 
 
 def due_user(engine) -> str:
+    """An active user: users still in onboarding get no digest."""
     with Session(engine) as session:
-        return UserDirectory(session).create_for_chat(ALLOWED_CHAT, timezone="Europe/Madrid").id
+        user_id = UserDirectory(session).create_for_chat(ALLOWED_CHAT, timezone="Europe/Madrid").id
+        TenantRepository(session, user_id).set_state(ConversationState.ACTIVE)
+        return user_id
