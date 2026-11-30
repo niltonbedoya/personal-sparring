@@ -4,7 +4,8 @@ Usage:
     uv run python scripts/import_markdown_profile.py --file docs/private/my_profile.md --chat-id 123
 
 Prints only counts (never profile content). Re-running is idempotent; use --replace to
-drop previously imported fronts and chronicle entries first.
+drop ALL of the user's active fronts (including fronts added in chat) and the previously
+imported chronicle entries first. Chronicle entries approved in chat are kept.
 """
 
 from __future__ import annotations
@@ -32,7 +33,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.environ.get("DATABASE_URL", "sqlite:///data/sparring_local.db"),
     )
     parser.add_argument("--timezone", default=os.environ.get("TIMEZONE", "Europe/Madrid"))
-    parser.add_argument("--replace", action="store_true", help="replace previous import")
+    parser.add_argument(
+        "--replace",
+        action="store_true",
+        help="delete ALL active fronts and previously imported chronicle entries first",
+    )
     parser.add_argument("--dry-run", action="store_true", help="parse only, write nothing")
     return parser
 

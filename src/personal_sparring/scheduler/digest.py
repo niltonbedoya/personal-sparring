@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 from sqlmodel import Session
 
 from personal_sparring.config import Settings
-from personal_sparring.domain.models import FrontWeight, ReminderStatus
+from personal_sparring.domain.models import ConversationState, FrontWeight, ReminderStatus
 from personal_sparring.notifier import Notifier, OutboundMessage
 from personal_sparring.observability.logging import hash_user_id, log_event
 from personal_sparring.persistence.repositories import TenantRepository, UserDirectory
@@ -158,6 +158,13 @@ def send_weekly_digests(
 
 def _send_one(repo, now, period_of, notifier, settings, report: DigestReport) -> None:
     user = repo.get_user()
+    if user.telegram_chat_id not in settings.allowed_chat_ids:
+        report.skipped += 1
+        log_event(logger, "digest.skipped_not_whitelisted", user=hash_user_id(repo.user_id))
+        return
+    if user.state == ConversationState.ONBOARDING:
+        report.skipped += 1  # nothing to summarize yet
+        return
     zone = zone_or(user.timezone, settings.tz)
     period = iso_week_key(period_of, zone)
     if repo.has_digest(period):

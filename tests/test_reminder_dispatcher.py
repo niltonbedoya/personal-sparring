@@ -405,3 +405,17 @@ def test_a_claim_left_by_a_dead_process_is_redelivered_once_after_the_lease(
     assert stored.attempts == 2
     assert stored.last_error is None
     assert stored.next_attempt_at is None
+
+
+def test_reminders_of_chats_removed_from_the_whitelist_are_not_sent(engine, factory, settings):
+    """CLAUDE.md §7: only ALLOWED_CHAT_IDS are served, also by background jobs."""
+    revoked = user(engine, chat_id=3003)  # not in settings.allowed_chat_ids
+    revoked_id = reminder(engine, revoked)
+    allowed = user(engine)
+    reminder(engine, allowed, "regar plantas")
+    notifier = RecordingNotifier()
+    run(NOW, factory, notifier, settings)
+    assert [m.chat_id for m in notifier.sent] == [CHAT_A]
+    stored = load(engine, revoked, revoked_id)
+    assert stored.status == ReminderStatus.PENDING  # kept, delivered if the chat is re-allowed
+    assert stored.attempts == 0

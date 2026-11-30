@@ -127,7 +127,7 @@ docs/               # configuration, profile template (docs/private/ is git-igno
 - [x] **Phase 4** — Case A / Case B specialists, onboarding interview, auditor with retries
 - [x] **Phase 5** — Memory: chronicle proposals with explicit confirmation, front changes from conversation
 - [x] **Phase 6** — Reminders engine (extraction, dispatcher with backoff and catch-up) & weekly digest
-- [ ] **Phase 7** — Deployment & real-usage test
+- [x] **Phase 7** — Deployment to the test server (Docker, CD, smoke test); real-usage test pending your bot, keys and webhook exposure
 
 ## 🧪 Engineering method
 
