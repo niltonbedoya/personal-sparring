@@ -392,6 +392,30 @@ class TenantRepository:
             stmt = stmt.where(col(Reminder.status).in_(list(statuses)))
         return list(self.session.exec(stmt.order_by(col(Reminder.created_at))).all())
 
+    def pending_reminders(self) -> list[Reminder]:
+        """PENDING reminders by due time (the order `/recordatorios` numbers them)."""
+        stmt = (
+            select(Reminder)
+            .where(Reminder.user_id == self.user_id, Reminder.status == ReminderStatus.PENDING)
+            .order_by(col(Reminder.due_at), col(Reminder.notify_at), col(Reminder.created_at))
+        )
+        return list(self.session.exec(stmt).all())
+
+    def cancel_reminder(self, reminder_id: str) -> bool:
+        """Conditionally cancel a reminder that is still pending or awaiting its time:
+        False when it was already sent, failed, cancelled or belongs to another user."""
+        result = self.session.execute(
+            update(Reminder)
+            .where(
+                col(Reminder.id) == reminder_id,
+                col(Reminder.user_id) == self.user_id,
+                col(Reminder.status).in_([ReminderStatus.PENDING, ReminderStatus.AWAITING_TIME]),
+            )
+            .values(status=ReminderStatus.CANCELLED)
+        )
+        self._commit()
+        return result.rowcount == 1
+
     def save_reminder(self, reminder: Reminder) -> Reminder:
         if reminder.user_id != self.user_id:
             raise NotFoundError("reminder")

@@ -25,7 +25,7 @@ from personal_sparring.graph.replies import (
     NO_FRONTS_REPLY,
     NO_PROFILE_CHANGES_REPLY,
     NO_PROFILE_REPLY,
-    REMINDERS_SOON_REPLY,
+    REMINDERS_EMPTY_REPLY,
     SKIP_ONBOARDING_REPLY,
     WELCOME_REPLY,
 )
@@ -84,7 +84,8 @@ def test_help_lists_every_command(make, command):
     h = make()
     out = h.turn(h.user(), command)
     assert out.reply == HELP_REPLY
-    for listed in ("/bitacora", "/recordatorios", "/perfil", "/frentes", "/ayuda", "/saltar"):
+    listed_commands = ("/bitacora", "/recordatorios", "/cancelar", "/perfil", "/frentes")
+    for listed in (*listed_commands, "/ayuda", "/saltar"):
         assert listed in HELP_REPLY
     assert h.llm.calls == []
 
@@ -170,9 +171,9 @@ def test_chronicle_routes_reach_memoria_deterministically(
     assert _visited(graph_logs) == ["orquestador", "memoria"]
 
 
-def test_reminders_command_is_a_placeholder(make):
+def test_reminders_command_lists_without_llm(make):
     h = make()
-    assert h.turn(h.user(), "/recordatorios").reply == REMINDERS_SOON_REPLY
+    assert h.turn(h.user(), "/recordatorios").reply == REMINDERS_EMPTY_REPLY
     assert h.llm.calls == []
 
 

@@ -39,6 +39,7 @@ LATE_NOTICE = timedelta(minutes=1)
 MAX_FOLLOW_UPS = 3
 CANCEL_WORDS = frozenset({"cancelar", "cancela", "olvidalo", "dejalo", "nada", "no"})
 _DATE_ONLY_LENGTH = len("YYYY-MM-DD")
+LIST_LIMIT = 15
 
 
 class InvalidExtraction(ValueError):
@@ -208,7 +209,56 @@ class ReminderFlow:
                 return replies.REMINDER_PAST.format(when=result.when, task=task)
             return self._ask_reply(task, result, zone)
 
+    # -------------------------------------------------------- /recordatorios, /cancelar
+    def list_pending(self) -> str:
+        with self.session_factory() as session:
+            repo = TenantRepository(session, self.user_id)
+            zone = self._zone(repo)
+            pending = repo.pending_reminders()
+        if not pending:
+            return replies.REMINDERS_EMPTY_REPLY
+        lines = [replies.REMINDERS_LIST_HEADER]
+        for number, reminder in enumerate(pending[:LIST_LIMIT], start=1):
+            lines.append(
+                replies.REMINDERS_LIST_ITEM.format(
+                    n=number,
+                    task=reminder.task,
+                    due=self._when(reminder.due_at or reminder.notify_at, zone),
+                    notify=self._when(reminder.notify_at, zone),
+                )
+            )
+        if len(pending) > LIST_LIMIT:
+            lines.append(replies.REMINDERS_LIST_MORE.format(count=len(pending) - LIST_LIMIT))
+        lines += ["", replies.REMINDERS_LIST_FOOTER]
+        return "\n".join(lines)
+
+    def cancel(self, text: str) -> str:
+        """`/cancelar <n>` cancels the n-th reminder of `/recordatorios`; without a number
+        it drops the reminder that is waiting for its time, if any."""
+        parts = text.split(maxsplit=1)
+        argument = parts[1].strip() if len(parts) > 1 else ""
+        with self.session_factory() as session:
+            repo = TenantRepository(session, self.user_id)
+            if not argument:
+                waiting = repo.list_reminders([ReminderStatus.AWAITING_TIME])
+                if waiting and repo.cancel_reminder(waiting[-1].id):
+                    return replies.REMINDER_DROPPED.format(task=waiting[-1].task)
+                return replies.REMINDER_CANCEL_USAGE_REPLY
+            if not argument.isdecimal():
+                return replies.REMINDER_CANCEL_USAGE_REPLY
+            index = int(argument)
+            pending = repo.pending_reminders()[:LIST_LIMIT]
+            if not 1 <= index <= len(pending):
+                return replies.REMINDER_CANCEL_NOT_FOUND_REPLY
+            target = pending[index - 1]
+            if not repo.cancel_reminder(target.id):  # sent or cancelled meanwhile
+                return replies.REMINDER_CANCEL_NOT_FOUND_REPLY
+            return replies.REMINDER_CANCELLED.format(task=target.task)
+
     # -------------------------------------------------------------------- helpers
+    def _when(self, value: datetime | None, zone: ZoneInfo) -> str:
+        return format_local(value, zone, now=self.now) if value else "—"
+
     @staticmethod
     def _close(repo: TenantRepository, reminder: Reminder, status: ReminderStatus) -> None:
         reminder.status = status

@@ -234,8 +234,6 @@ class Nodes:
     # --------------------------------------------------------------------- reminder
     def reminder(self, state: TurnState) -> TurnState:
         action = state.get("action")
-        if action == Action.REMINDERS_COMMAND:
-            return {"reply": replies.REMINDERS_SOON_REPLY, "needs_audit": False}
         flow = ReminderFlow(
             self.deps.session_factory,
             self.deps.llm,
@@ -244,7 +242,14 @@ class Nodes:
             fallback_zone=self.deps.settings.tz,
         )
         text = state.get("text", "")
-        reply = flow.follow_up(text) if action == Action.AWAITING_TIME else flow.request(text)
+        if action == Action.REMINDERS_COMMAND:
+            reply = flow.list_pending()
+        elif action == Action.CANCEL_REMINDER:
+            reply = flow.cancel(text)
+        elif action == Action.AWAITING_TIME:
+            reply = flow.follow_up(text)
+        else:  # Action.REMINDER_REQUEST: free text classified as `reminder`
+            reply = flow.request(text)
         # Deterministic replies: never audited, logged as `reminder/static`.
         return {"reply": reply, "needs_audit": False}
 

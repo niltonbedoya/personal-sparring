@@ -53,15 +53,12 @@ HELP_REPLY = (
     "/perfil — resumen de tu perfil\n"
     "/frentes — tus frentes activos\n"
     "/bitacora — proponer una entrada de bitácora\n"
-    "/recordatorios — tus recordatorios\n"
+    "/recordatorios — tus recordatorios pendientes\n"
+    "/cancelar <número> — cancelar un recordatorio\n"
     "/saltar — saltar la entrevista inicial\n"
     "/ayuda — esta ayuda\n\n"
     "También puedes escribirme libremente sobre una decisión de trabajo o una situación "
     "personal."
-)
-
-REMINDERS_SOON_REPLY = (
-    "⏰ Los recordatorios estarán disponibles muy pronto. Todavía no he programado nada."
 )
 
 # ----------------------------------------------------------------- reminders (D7, S9)
@@ -76,6 +73,16 @@ REMINDER_REPHRASE_REPLY = (
 )
 REMINDER_GIVEN_UP = "⏰ Dejo «{task}» sin programar. Cuando tengas la fecha, vuelve a pedírmelo."
 REMINDER_DROPPED = "🗑️ Vale, no programo «{task}»."
+REMINDERS_EMPTY_REPLY = "⏰ No tienes recordatorios pendientes."
+REMINDERS_LIST_HEADER = "⏰ Tus recordatorios pendientes:"
+REMINDERS_LIST_ITEM = "{n}. «{task}» — {due} (aviso: {notify})"
+REMINDERS_LIST_MORE = "… y {count} más"
+REMINDERS_LIST_FOOTER = "Para cancelar uno: /cancelar <número>"
+REMINDER_CANCELLED = "🗑️ Recordatorio cancelado: «{task}»."
+REMINDER_CANCEL_NOT_FOUND_REPLY = (
+    "No encuentro ese recordatorio pendiente. Mira los números con /recordatorios."
+)
+REMINDER_CANCEL_USAGE_REPLY = "Usa /cancelar <número> con el número que aparece en /recordatorios."
 
 NO_PROFILE_REPLY = (
     "Aún no tengo tu perfil. Puedes contármelo poco a poco o importarlo desde tu archivo Markdown."
