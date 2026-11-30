@@ -16,6 +16,7 @@ from tests.conftest import ALLOWED_CHAT, TEST_SECRET
 
 HEADERS = {"X-Webhook-Secret": TEST_SECRET}
 GENERAL_INTENT = '{"intent": "general", "confidence": 0.9, "topic_closed": false}'
+APPROVED_VERDICT = '{"verdict": "APPROVED", "reasons": []}'
 
 
 def message(update_id: int = 1, text: str = "Hola", chat_id: int = ALLOWED_CHAT) -> dict:
@@ -38,7 +39,11 @@ def notifier() -> RecordingNotifier:
 @pytest.fixture
 def llm() -> FakeLLM:
     return FakeLLM(
-        {"intent": lambda msgs: GENERAL_INTENT, "personal": lambda msgs: "Respuesta de prueba"}
+        {
+            "intent": lambda msgs: GENERAL_INTENT,
+            "personal": lambda msgs: "Respuesta de prueba",
+            "auditor": lambda msgs: APPROVED_VERDICT,
+        }
     )
 
 
@@ -71,7 +76,7 @@ def test_message_is_accepted_and_reply_is_sent_via_notifier(app, client, llm, no
     assert sent.text == "Respuesta de prueba"
     assert sent.kind == "reply"
     assert sent.idempotency_key == "reply:1"
-    assert llm.purposes() == ["intent", "personal"]
+    assert llm.purposes() == ["intent", "personal", "auditor"]
 
 
 def test_first_message_creates_user_in_onboarding_and_logs_both_turns(app, client, llm):
@@ -96,7 +101,7 @@ def test_skip_then_free_text_reaches_the_llm_end_to_end(app, client, llm, notifi
         user = session.exec(select(User).where(User.telegram_chat_id == ALLOWED_CHAT)).one()
     assert user.state == ConversationState.ACTIVE
     # The current message is sent once (fenced, last), never duplicated through history.
-    personal_call = llm.calls[-1]
+    personal_call = next(c for c in reversed(llm.calls) if c.purpose == "personal")
     prompt = "\n".join(m.content for m in personal_call.messages)
     assert prompt.count("¿Qué hago?") == 1
     assert personal_call.messages[-1].content == "<user_input>\n¿Qué hago?\n</user_input>"
@@ -128,7 +133,7 @@ def test_duplicate_update_is_processed_once(app, client, llm, notifier):
     second = client.post("/webhook/telegram", json=message(update_id=7), headers=HEADERS)
     assert first.json() == {"status": "accepted"}
     assert second.json() == {"status": "duplicate"}
-    assert llm.purposes() == ["intent", "personal"]
+    assert llm.purposes() == ["intent", "personal", "auditor"]
     assert len(notifier.sent) == 1
 
 

@@ -42,6 +42,7 @@ FALLBACK_REPLY = (
 )
 
 SPECIALISTS = ("laboral", "personal", "memoria", "reminder")
+AUDITED_SPECIALISTS = ("laboral", "personal")  # the only nodes that produce LLM replies
 
 
 def make_checkpointer(spec: str) -> BaseCheckpointSaver:
@@ -57,8 +58,13 @@ def _after_specialist(state: TurnState) -> str:
     return "auditor" if state.get("needs_audit") else END_ROUTE
 
 
+def _after_audit(state: TurnState) -> str:
+    # A rejected draft goes back to the specialist that wrote it (max 2 retries, D5).
+    return state["route"] if state.get("audit_retry") else END_ROUTE
+
+
 def build_graph(deps: GraphDeps, checkpointer: BaseCheckpointSaver) -> Any:
-    """Exactly six nodes (S11): orquestador -> specialist -> (auditor) -> END."""
+    """Exactly six nodes (S11): orquestador -> specialist -> (auditor -> specialist)* -> END."""
     nodes = Nodes(deps)
     graph = StateGraph(TurnState)
     for name in ("orquestador", *SPECIALISTS, "auditor"):
@@ -72,7 +78,11 @@ def build_graph(deps: GraphDeps, checkpointer: BaseCheckpointSaver) -> Any:
     )
     for name in SPECIALISTS:
         graph.add_conditional_edges(name, _after_specialist, {"auditor": "auditor", END_ROUTE: END})
-    graph.add_edge("auditor", END)
+    graph.add_conditional_edges(
+        "auditor",
+        _after_audit,
+        {**{name: name for name in AUDITED_SPECIALISTS}, END_ROUTE: END},
+    )
     return graph.compile(checkpointer=checkpointer)
 
 
@@ -94,6 +104,12 @@ class GraphRunner:
             "intent": None,
             "topic_closed": False,
             "needs_audit": False,
+            "reply_kind": "",
+            "structured": None,
+            "attempt": 0,
+            "audit_reasons": [],
+            "audit_retry": False,
+            "audit_degraded": False,
             "audit_verdict": None,
             "reply": "",
             "buttons": [],

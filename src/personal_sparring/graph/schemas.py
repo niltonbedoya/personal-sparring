@@ -45,3 +45,10 @@ class FrontsExtraction(BaseModel):
     """D4 step 2: active fronts (with weight/status) extracted from the user's answer."""
 
     fronts: list[ExtractedFront] = Field(default_factory=list)
+
+
+class AuditVerdict(BaseModel):
+    """D5: the auditor LLM's verdict on tone, grounding and injection obedience."""
+
+    verdict: Literal["APPROVED", "REJECTED"]
+    reasons: list[str] = Field(default_factory=list)

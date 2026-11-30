@@ -22,12 +22,13 @@ def seed(h, user_id: str) -> None:
         repo.upsert_front("FRONT-MARK", weight=FrontWeight.HIGH, status="en curso")
 
 
-def laboral_turn(make, payload: str | None = None):
+def laboral_turn(make, payload: str | None = None, *, with_fronts: bool = True):
     h = make(
         {"intent": [intent("laboral")], "laboral": [payload or case_a()], "auditor": [approved()]}
     )
     user_id = h.user()
-    seed(h, user_id)
+    if with_fronts:
+        seed(h, user_id)
     return h, h.turn(user_id, "¿Acepto otro cliente?")
 
 
@@ -64,7 +65,8 @@ def test_case_a_numbers_the_three_filter_questions(make):
 
 
 def test_case_a_omits_empty_front_and_bias_lines(make):
-    _h, out = laboral_turn(make, case_a(frentes_referenciados=[], sesgos_detectados=[]))
+    payload = case_a(frentes_referenciados=[], sesgos_detectados=[])
+    _h, out = laboral_turn(make, payload, with_fronts=False)  # no fronts: none to reference
     check = out.reply.split(HEADINGS[1], 1)[1].split(HEADINGS[2], 1)[0].strip()
     assert check == "Ya cargas con FRONT-MARK en peso alto."
     assert "Frentes implicados" not in out.reply

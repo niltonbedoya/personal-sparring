@@ -216,3 +216,10 @@ def onboarding_summary(profile: UserProfile | None, fronts: list[ActiveFront]) -
             "revisarlo y /ayuda para ver los comandos.",
         ]
     )
+
+
+# ------------------------------------------------------------------- auditor (D5)
+AUDIT_FALLBACK_REPLY = (
+    "🤔 No he conseguido darte una respuesta que cumpla mis criterios de calidad. "
+    "¿Puedes reformular tu mensaje o darme un poco más de contexto?"
+)

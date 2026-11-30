@@ -211,7 +211,7 @@ def test_laboral_intent_calls_laboral_with_its_minimal_context(make):
     _seed_persona(h, user_id)
     out = h.turn(user_id, "¿Acepto otro cliente?")
     assert out.reply.startswith("🧊 Destilado en frío")
-    assert h.llm.purposes() == ["intent", "laboral"]
+    assert h.llm.purposes() == ["intent", "laboral", "auditor"]
     call = h.llm.calls[1]
     prompt = prompt_of(call)
     assert "FRONT-MARK" in prompt and "BIAS-MARK" in prompt
@@ -226,7 +226,7 @@ def test_personal_intent_calls_personal_with_its_minimal_context(make):
     user_id = h.user()
     _seed_persona(h, user_id)
     assert h.turn(user_id, "Discutí con mi hermano").reply.startswith("🔍 Hechos")
-    assert h.llm.purposes() == ["intent", "personal"]
+    assert h.llm.purposes() == ["intent", "personal", "auditor"]
     prompt = prompt_of(h.llm.calls[1])
     assert "COG-MARK" in prompt and "REL-MARK" in prompt and "PRIO-MARK" in prompt
     assert "BIAS-MARK" not in prompt and "FRONT-MARK" not in prompt
@@ -242,9 +242,11 @@ def test_personal_intent_calls_personal_with_its_minimal_context(make):
     ids=["general", "low-confidence", "invalid-output"],
 )
 def test_general_low_confidence_or_invalid_classification_go_to_personal(make, intent_responder):
-    h = make({"intent": intent_responder, "personal": ["Respuesta general"]})
+    h = make(
+        {"intent": intent_responder, "personal": ["Respuesta general"], "auditor": [approved()]}
+    )
     assert h.turn(h.user(), "hola").reply == "Respuesta general"
-    assert h.llm.purposes()[-1] == "personal"
+    assert h.llm.purposes()[-2:] == ["personal", "auditor"]
     assert "laboral" not in h.llm.purposes()
 
 
@@ -265,9 +267,15 @@ def test_classifier_transport_failure_replies_without_a_second_provider_call(
 
 
 def test_classifier_invalid_output_still_falls_back_to_personal(make):
-    h = make({"intent": ["garbage", "more garbage"], "personal": ["Respuesta general"]})
+    h = make(
+        {
+            "intent": ["garbage", "more garbage"],
+            "personal": ["Respuesta general"],
+            "auditor": [approved()],
+        }
+    )
     assert h.turn(h.user(), "hola").reply == "Respuesta general"
-    assert h.llm.purposes() == ["intent", "intent", "personal"]
+    assert h.llm.purposes() == ["intent", "intent", "personal", "auditor"]
 
 
 def test_memoria_intent_is_a_placeholder_that_changes_nothing(make):
@@ -312,11 +320,15 @@ def _visited(records) -> list[str]:
     ("script", "expected_path"),
     [
         (
-            {"intent": [intent("laboral")], "laboral": [case_a()], "auditor": [approved()]},
+            {
+                "intent": [intent("laboral")],
+                "laboral": [case_a(frentes_referenciados=[])],
+                "auditor": [approved()],
+            },
             ["orquestador", "laboral", "auditor"],
         ),
         (
-            {"intent": [intent("general")], "personal": ["r"]},
+            {"intent": [intent("general")], "personal": ["r"], "auditor": [approved()]},
             ["orquestador", "personal", "auditor"],
         ),
     ],
@@ -403,11 +415,20 @@ def test_offline_llm_does_not_affect_deterministic_routes(make):
         ("/start", {}, "personal", False),
         (
             "hola",
-            {"intent": [intent("laboral")], "laboral": [case_a(frentes_referenciados=[])]},
+            {
+                "intent": [intent("laboral")],
+                "laboral": [case_a(frentes_referenciados=[])],
+                "auditor": [approved()],
+            },
             "laboral",
             True,
         ),
-        ("hola", {"intent": [intent("general")], "personal": ["r"]}, "personal", True),
+        (
+            "hola",
+            {"intent": [intent("general")], "personal": ["r"], "auditor": [approved()]},
+            "personal",
+            True,
+        ),
     ],
 )
 def test_runner_reports_which_node_produced_the_reply(make, text, script, node, llm_generated):

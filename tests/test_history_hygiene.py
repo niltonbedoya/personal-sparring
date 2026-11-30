@@ -67,7 +67,7 @@ def test_profile_dump_never_reaches_the_laboral_llm(settings):
     assert "COG-MARK" in notifier.sent[0].text  # the user did see their profile
     post(client, 2, "¿Acepto otro cliente?")
     laboral = prompt_of(llm.calls[-1])
-    assert llm.purposes() == ["intent", "laboral"]
+    assert llm.purposes() == ["intent", "laboral", "auditor"]
     for value in ("COG-MARK", "REL-MARK", "PRIO-MARK", "ROLE-MARK"):
         assert value not in laboral
     assert "/perfil" not in laboral
@@ -98,7 +98,7 @@ def test_llm_conversation_turns_still_appear_in_history(settings):
     )
     post(client, 1, "PRIMER-MENSAJE")
     post(client, 2, "segundo mensaje")
-    second = llm.calls[-1].messages
+    second = [c for c in llm.calls if c.purpose == "personal"][-1].messages
     assert any(m.role == "user" and "PRIMER-MENSAJE" in m.content for m in second)
     assert any(m.role == "assistant" and m.content == "PRIMERA-RESPUESTA" for m in second)
 
