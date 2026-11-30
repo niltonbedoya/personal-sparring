@@ -23,7 +23,9 @@ from personal_sparring.profile_import import import_profile, parse_profile_markd
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--file", required=True, type=Path, help="Markdown profile path")
+    parser.add_argument(
+        "--file", required=True, help="Markdown profile path, or '-' to read from stdin"
+    )
     parser.add_argument("--chat-id", required=True, type=int, help="Telegram chat id")
     parser.add_argument(
         "--database-url",
@@ -37,11 +39,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if not args.file.is_file():
-        print(f"error: profile file not found: {args.file}", file=sys.stderr)
-        return 2
+    if args.file == "-":
+        text = sys.stdin.read()
+    else:
+        path = Path(args.file)
+        if not path.is_file():
+            print(f"error: profile file not found: {path}", file=sys.stderr)
+            return 2
+        text = path.read_text(encoding="utf-8-sig")
 
-    parsed = parse_profile_markdown(args.file.read_text(encoding="utf-8-sig"))
+    parsed = parse_profile_markdown(text)
     if args.dry_run:
         print(
             f"dry-run: fronts={len(parsed.fronts)} biases={len(parsed.professional_biases)} "

@@ -21,13 +21,38 @@ Quoted fragments come verbatim from the kickoff request (full text kept locally 
 - **S12 Async webhook** — webhook returns 200 immediately; reply delivered through `N8N_OUTBOUND_WEBHOOK_URL`.
 - **S13 LLM** — LiteLLM, Anthropic default, Gemini/OpenRouter/OpenAI/Ollama plug-and-play via `.env`.
 - **S14 Delivery** — "Has Commit y push en cada fase, fusiona con Main despues de pasar CI Tests. si necesitas desplegar algo hazlo con un CD despues de pasar los tests". Deploy in Docker on the test server without disturbing other apps.
+- **S15 README** — "añade un readme ... llamativo en github, con los logotipos de python, n8n y otras herramientas que usemos, y recuerda actualizarlo cuando sea necesario". Update roadmap/features/structure at the end of every phase.
+
+### Design decisions for phases 3–6 (assumptions made by the agent, open to user change)
+
+**D1 Routing (`orquestador`)** — pure function first, LLM only for free text. Order:
+1. `callback_data` starting with `chronicle:` → `memoria`; any other callback → reply "No reconozco esa acción…".
+2. `/bitacora` → `memoria`; `/recordatorios` → `reminder`; `/perfil` or `/frentes` → `memoria` (deterministic profile summary); `/ayuda`, `/help` → deterministic help text; `/start` → `personal` (onboarding/welcome); `/saltar` during onboarding → finish onboarding.
+3. `User.state == onboarding` → `personal` (onboarding mode).
+4. `User.state == esperando_confirmacion_bitacora` and normalized text in {guardar, si, sí, ok, vale} / {descartar, no} → `memoria` approve/discard of the latest pending proposal.
+5. User has a reminder with status `awaiting_time` → `reminder`.
+6. Otherwise LLM classification `IntentClassification{intent: laboral|personal|memoria|reminder|general, confidence: 0..1, topic_closed: bool}`; `general` → `personal` in general mode; confidence < 0.5 or LLM failure → `personal` general mode.
+
+**D2 Minimal context per case** (`graph/context.py`): laboral = fronts (name, weight, status, next milestone) + professional biases + last 3 `decisiones_clave`; personal Case B = cognitive style + relational dynamics (≤1500 chars) + life priorities (≤800) + last 5 `personas_dinamicas`; reminder = timezone + local now; memoria = front names + last 12 turns. History = last 6 turns (≤500 chars each). All user-authored text (current message and history) is fenced as untrusted.
+
+**D3 Case A / Case B** — specialists return Pydantic models via `complete_structured`, rendered deterministically: Case A `CaseAResponse{destilado, chequeo_carga, frentes_referenciados[], sesgos_detectados[], preguntas_filtro[3], siguiente_paso}` → blocks "🧊 Destilado en frío", "⚖️ Chequeo de carga y sesgos", "❓ 3 preguntas filtro", "👣 Siguiente paso mínimo". Case B `CaseBResponse{hechos, interpretaciones, perspectiva_otro, sesgo_respuesta, necesidad_real, respuesta_serena, limite_sano}` → blocks "🔍 Hechos vs. interpretación", "🔄 Cambio de perspectiva y sesgo de respuesta", "🧭 Criterio y límite sano". General mode = short free reply.
+
+**D4 Onboarding** (personal node, deterministic questions, `User.onboarding_step`): step 0 welcome + Q1 role/context (mention `/saltar`); Q2 active fronts with weight/status (LLM extraction `FrontsExtraction`, raw text kept in notes on failure); Q3 life priorities; Q4 cognitive style / coping bias; then state `activo` and a summary. Onboarding replies skip the auditor.
+
+**D5 Auditor** — deterministic checks first (Case A: destilado ≤ 2 lines and ≤ 300 chars, exactly 3 questions, every referenced front exists for the user, at least one referenced front when the user has fronts; Case B: all fields non-empty; all: no `<user_input>` / prompt leakage), then LLM `AuditVerdict{verdict: APPROVED|REJECTED, reasons[]}` for tone (direct, non-complacent), grounding (no invented facts vs context) and injection obedience. REJECTED → specialist retried with the reasons, max 2 retries; then a safe fallback reply. Auditor LLM failure → deterministic result only (logged as degraded).
+
+**D6 Chronicle** — `/bitacora` drafts `ChronicleDraft` from the last 12 turns → `ChronicleProposal` (pending) → reply with buttons `Guardar` (`chronicle:save:<id>`) / `Descartar` (`chronicle:discard:<id>`) and state `esperando_confirmacion_bitacora`. Approve/discard via button or text. `topic_closed=true` only appends a suggestion to use `/bitacora` (never auto-saves). Free-text memoria intent → `ProfileUpdate` applied to fronts, with a deterministic summary of changes.
+
+**D7 Reminders** — LLM extracts `ReminderExtraction{task, due_local, has_time, notify_local, notify_offset_minutes}` given local now + timezone; deterministic validation: no date → ask and store `awaiting_time`; date without time → ask time; notify default = due − 1 h (if already past but due is future → now + 1 min); past due → refuse. Confirmation echoes the parsed date in Spanish. Dispatcher polls every `REMINDER_POLL_SECONDS`: due pending reminders → notifier (`reminder:<id>` idempotency key) → `sent` only after success; failures → exponential backoff (cap 60 min), `failed` after 20 attempts (reported in digest + logs); catch-up at startup with "(con retraso)" when > 5 min late. Per-user iteration through `TenantRepository`.
+
+**D8 Weekly digest** — APScheduler cron `WEEKLY_DIGEST_CRON` in `TIMEZONE`; deterministic template (fronts by weight, pending proposals, reminders next 7 days, failed reminders); `DigestRun(user_id, period_key)` unique so a week is sent once; marked only after successful delivery.
 
 ## Tasks
 
 | ID | Specs | Route | Status | Commit |
 |----|-------|-------|--------|--------|
-| T1 Phase 1 foundations (config, models, repos, security, logging, importer) | S1 S4 S5 | inline | pending | |
-| T2 Phase 2 walking skeleton (webhooks, LLM port, notifier, minimal graph, Docker, CI/CD) | S12 S13 S14 | inline | pending | |
+| T1 Phase 1 foundations (config, models, repos, security, logging, importer) | S1 S4 S5 | inline | done — PR #1 merged (review: 1 blocker + 7 advisories fixed) | 3ce8d71..ad7fdf5 |
+| T2 Phase 2 walking skeleton (webhooks, LLM port, notifier, minimal graph, Docker, CI/CD) | S12 S13 S14 S15 | inline | done — PR #2 (review: 1 blocker + 8 advisories fixed) | 144e961..HEAD |
 | T3 Phase 3 orchestrator + routing + context minimization | S3 S11 | delegated (context backstop) | pending | |
 | T4 Phase 4 laboral / personal / auditor + onboarding | S5 S6 S7 S11 | delegated (context backstop) | pending | |
 | T5 Phase 5 memoria + chronicle confirmation | S8 | delegated (context backstop) | pending | |
@@ -40,3 +65,7 @@ Quoted fragments come verbatim from the kickoff request (full text kept locally 
 - **L2 (2026-11-30)** User: "1. corrige, la fase, siemrep TDD, no debemos saltarnos ningun test 2. de acuerdo, acomoda esta parte en un sitio comodo para la elaboracion del codigo 3. aqui el local first no tiene mucho sentido creo yo, analiza que puede ir local y que debe ir el la nube 4. de acuerdo, speralo 5. de acuerdo, me parece bien ... los recordatorios, hazlos como mejor creas, pero no deben fallar, la rdd si al final de cada fase".
 - **L3 (2026-11-30)** User authorized: install uv; commit + push per phase, merge to main after CI; reviews per recommendation or Gentle AI ("doy mi consentimiento"); Docker deploy on the test server ("es de pruebas ... tienes mi consentimiento"). Private GitHub repo created for push.
 - **L4** Environment: Python 3.12.3 available via `py -3.12`; uv installed via winget.
+- **L5 (2026-11-30)** User: "añade un readme cuando tengas la oportunidad para que se muestre llamativo en github, con los logotipos de python, n8n y otras herramientas que usemos, y recuerda actualizarlo cuando sea necesario". Added in Phase 2 (S15).
+- **L6** Native Gentle AI review refused Phase 1 (`lens_context_budget_exceeded`, uv.lock makes the candidate too large); RDD done with an independent read-only reviewer instead. Findings: root_path bypass of the webhook middleware (blocker), redaction gaps, CI guard gaps, approval race, BOM, non-atomic import, lax config parsing — all fixed with regression tests in ad7fdf5.
+- **L7** `.env.example` creation is denied by the user's permission settings; variables documented in `docs/configuration.md` instead.
+- **L8** Phase 2 review: blocker = uncaught storage error in a background turn lost the message and could log private text (fixed: turn-level fallback + `hide_parameters=True`). Advisories fixed: deploy dir guard rails, n8n Telegram node instead of token-in-URL, n8n idempotency dedupe + 30 s outbound timeout, graceful shutdown, checkpoint pruning per turn, litellm `redact_messages_in_exceptions`, 64-byte callback limit, test proving webhooks schedule work in background. Docker image verified on the test server (read-only rootfs, /health ok).

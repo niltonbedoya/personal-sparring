@@ -48,7 +48,8 @@ class Settings(BaseSettings):
     # --- Outbound (n8n) ---
     n8n_outbound_webhook_url: str | None = None
     n8n_outbound_secret: SecretStr | None = None
-    outbound_timeout_seconds: float = Field(default=10, gt=0)
+    # Must exceed n8n's own Telegram timeout (10 s) so a slow send is not retried twice.
+    outbound_timeout_seconds: float = Field(default=30, gt=0)
 
     # --- Scheduling / locale ---
     timezone: str = "Europe/Madrid"

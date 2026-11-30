@@ -1,0 +1,27 @@
+name: personal-sparring
+
+services:
+  api:
+    build: .
+    image: personal-sparring:local
+    container_name: personal-sparring-api
+    restart: unless-stopped
+    # Let in-flight LLM turns finish during redeploys.
+    stop_grace_period: 120s
+    env_file: .env
+    environment:
+      DATABASE_URL: sqlite:////app/data/sparring_local.db
+      CHECKPOINT_DB_PATH: /app/data/checkpoints.db
+    volumes:
+      - sparring-data:/app/data
+    ports:
+      # Loopback only: n8n reaches the API over a Docker network (see docs/deployment.md).
+      - "127.0.0.1:${API_PORT:-8095}:8000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  sparring-data:

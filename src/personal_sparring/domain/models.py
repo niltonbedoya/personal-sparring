@@ -153,3 +153,14 @@ class ConversationLog(SQLModel, table=True):
     content: str
     node: str | None = None
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class InboundEvent(SQLModel, table=True):
+    """Processed Telegram update ids (idempotency for webhook retries)."""
+
+    __tablename__ = "inbound_events"
+
+    update_id: int = Field(primary_key=True)
+    chat_id: int = Field(index=True)
+    kind: str = "message"
+    received_at: datetime = Field(default_factory=utcnow)
