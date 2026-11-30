@@ -15,16 +15,19 @@ from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from personal_sparring.api.app import create_app
 from personal_sparring.config import Settings
+from personal_sparring.domain.models import Reminder
 from personal_sparring.llm.base import FakeLLM
 from personal_sparring.notifier import RecordingNotifier
 from personal_sparring.persistence.repositories import TenantRepository, UserDirectory
 from personal_sparring.scheduler.jobs import (
+    DIGEST_CATCH_UP_JOB_ID,
     DIGEST_JOB_ID,
     DIGEST_MAX_RETRIES,
+    DIGEST_MISFIRE_GRACE_SECONDS,
     DIGEST_RETRY_DELAY,
     DIGEST_RETRY_JOB_ID,
     REMINDER_JOB_ID,
@@ -73,7 +76,8 @@ def due_reminder(engine) -> str:
 def test_scheduler_has_the_reminder_poll_and_the_digest_cron(factory, settings):
     scheduler = scheduler_for(factory, RecordingNotifier(), settings)
     jobs = {job.id: job for job in scheduler.get_jobs()}
-    assert set(jobs) == {REMINDER_JOB_ID, DIGEST_JOB_ID}
+    assert set(jobs) == {REMINDER_JOB_ID, DIGEST_JOB_ID, DIGEST_CATCH_UP_JOB_ID}
+    assert jobs[DIGEST_CATCH_UP_JOB_ID].trigger.run_date == NOW  # once, right at startup
 
     poll = jobs[REMINDER_JOB_ID]
     assert isinstance(poll.trigger, IntervalTrigger)
@@ -145,7 +149,10 @@ def test_lifespan_starts_and_stops_the_scheduler_when_enabled(settings):
     with TestClient(app) as client:
         scheduler = app.state.scheduler
         assert scheduler.running
-        assert {job.id for job in scheduler.get_jobs()} == {REMINDER_JOB_ID, DIGEST_JOB_ID}
+        ids = {job.id for job in scheduler.get_jobs()}
+        # The one-shot startup catch-up may already have run and left the job store.
+        assert {REMINDER_JOB_ID, DIGEST_JOB_ID} <= ids
+        assert ids <= {REMINDER_JOB_ID, DIGEST_JOB_ID, DIGEST_CATCH_UP_JOB_ID}
         assert client.get("/health").json() == {"status": "ok"}
     assert not scheduler.running
 
@@ -189,3 +196,89 @@ def test_named_or_wildcard_weekdays_are_accepted(cron):
         weekly_digest_cron=cron,
     )
     assert settings.weekly_digest_cron == cron
+
+
+# ------------------------------------------- digest after downtime and slow runs (L16)
+def digest_keys(notifier) -> list[str]:
+    return [m.idempotency_key for m in notifier.sent if m.kind == "digest"]
+
+
+@pytest.mark.parametrize(
+    ("startup", "expected_runs"),
+    [
+        (NOW + timedelta(hours=1), 1),  # restarted one hour after Sunday 19:00
+        (NOW + timedelta(hours=6), 1),  # at the edge of the 6 h grace window
+        (NOW + timedelta(hours=6, minutes=1), 0),  # too late: next week's digest instead
+        (NOW - timedelta(minutes=1), 0),  # before this week's fire time
+        (NOW + timedelta(days=3), 0),
+    ],
+)
+def test_startup_catch_up_sends_a_digest_missed_while_down(
+    engine, factory, settings, startup, expected_runs
+):
+    user_id = due_user(engine)
+    notifier = RecordingNotifier()
+    scheduler_for(factory, notifier, settings, now=startup).get_job(DIGEST_CATCH_UP_JOB_ID).func()
+    assert digest_keys(notifier) == [f"digest:{user_id}:2026-W48"] * expected_runs
+
+
+def test_startup_catch_up_does_not_resend_a_delivered_digest(engine, factory, settings):
+    due_user(engine)
+    notifier = RecordingNotifier()
+    scheduler_for(factory, notifier, settings).get_job(DIGEST_JOB_ID).func()  # sent at 19:00
+    restarted = scheduler_for(factory, notifier, settings, now=NOW + timedelta(hours=2))
+    restarted.get_job(DIGEST_CATCH_UP_JOB_ID).func()
+    assert len(digest_keys(notifier)) == 1
+
+
+def test_startup_catch_up_after_midnight_keeps_the_missed_week(engine, factory, settings):
+    user_id = due_user(engine)
+    notifier = RecordingNotifier()
+    monday = NOW + timedelta(hours=5, minutes=30)  # Monday 00:30 in Madrid: ISO week 49
+    scheduler_for(factory, notifier, settings, now=monday).get_job(DIGEST_CATCH_UP_JOB_ID).func()
+    assert digest_keys(notifier) == [f"digest:{user_id}:2026-W48"]
+
+
+class SlowFailingNotifier(RecordingNotifier):
+    """Every send fails after advancing the shared clock (a slow run)."""
+
+    def __init__(self, times: dict, step: timedelta) -> None:
+        super().__init__(fail_times=10**6)
+        self.times = times
+        self.step = step
+
+    def send(self, message) -> None:
+        self.times["now"] += self.step
+        super().send(message)
+
+
+def test_digest_retry_is_scheduled_from_the_end_of_a_slow_run(engine, factory, settings):
+    due_user(engine)
+    times = {"now": NOW}
+    notifier = SlowFailingNotifier(times, timedelta(minutes=20))
+    scheduler = build_scheduler(
+        session_factory=factory, notifier=notifier, settings=settings, clock=lambda: times["now"]
+    )
+    scheduler.get_job(DIGEST_JOB_ID).func()
+    job = scheduler.get_job(DIGEST_RETRY_JOB_ID)
+    assert job.trigger.run_date == NOW + timedelta(minutes=20) + DIGEST_RETRY_DELAY
+    assert job.misfire_grace_time == DIGEST_MISFIRE_GRACE_SECONDS
+    assert job.kwargs == {"retry": 1, "period_of": NOW}
+
+
+def test_reminder_job_passes_its_clock_to_the_dispatcher(engine, factory, settings):
+    due_reminder(engine)
+    times = {"now": NOW}
+    notifier = SlowFailingNotifier(times, timedelta(minutes=10))
+    scheduler = build_scheduler(
+        session_factory=factory, notifier=notifier, settings=settings, clock=lambda: times["now"]
+    )
+    scheduler.get_job(REMINDER_JOB_ID).func()
+    with Session(engine) as session:
+        [stored] = session.exec(select(Reminder)).all()
+    assert stored.next_attempt_at == NOW + timedelta(minutes=11)
+
+
+def due_user(engine) -> str:
+    with Session(engine) as session:
+        return UserDirectory(session).create_for_chat(ALLOWED_CHAT, timezone="Europe/Madrid").id
