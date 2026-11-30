@@ -166,3 +166,26 @@ def test_invalid_digest_cron_is_rejected_at_startup(cron):
             allowed_chat_ids=str(ALLOWED_CHAT),
             weekly_digest_cron=cron,
         )
+
+
+@pytest.mark.parametrize("cron", ["0 19 * * 0", "0 19 * * 1-5", "0 19 * * sun,6"])
+def test_numeric_weekdays_are_rejected_because_apscheduler_counts_from_monday(cron):
+    """Standard crontab reads 0 as Sunday, APScheduler as Monday: names avoid the trap."""
+    with pytest.raises(ValidationError):
+        Settings(
+            _env_file=None,
+            webhook_secret=TEST_SECRET,
+            allowed_chat_ids=str(ALLOWED_CHAT),
+            weekly_digest_cron=cron,
+        )
+
+
+@pytest.mark.parametrize("cron", ["0 19 * * sun", "30 8 * * mon-fri", "0 9 1 * *"])
+def test_named_or_wildcard_weekdays_are_accepted(cron):
+    settings = Settings(
+        _env_file=None,
+        webhook_secret=TEST_SECRET,
+        allowed_chat_ids=str(ALLOWED_CHAT),
+        weekly_digest_cron=cron,
+    )
+    assert settings.weekly_digest_cron == cron
