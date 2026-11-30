@@ -101,6 +101,11 @@ class TenantRepository:
         user.state = state
         return self._save(user)
 
+    def rename(self, display_name: str) -> User:
+        user = self.get_user()
+        user.display_name = display_name
+        return self._save(user)
+
     def set_onboarding_step(self, step: int) -> User:
         user = self.get_user()
         user.onboarding_step = step
