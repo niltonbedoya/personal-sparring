@@ -416,6 +416,68 @@ class TenantRepository:
         self._commit()
         return result.rowcount == 1
 
+    # Delivery state machine (D7). Every transition is a conditional UPDATE on the
+    # attempt counter the caller saw, so two overlapping dispatch runs can never both
+    # claim, or both finish, the same delivery attempt.
+    def due_reminders(self, now: datetime) -> list[Reminder]:
+        """PENDING reminders whose notice time has come and that are not backing off."""
+        now = ensure_utc(now)
+        stmt = (
+            select(Reminder)
+            .where(
+                Reminder.user_id == self.user_id,
+                Reminder.status == ReminderStatus.PENDING,
+                col(Reminder.notify_at) <= now,
+                or_(col(Reminder.next_attempt_at).is_(None), col(Reminder.next_attempt_at) <= now),
+            )
+            .order_by(col(Reminder.notify_at), col(Reminder.created_at))
+        )
+        return list(self.session.exec(stmt).all())
+
+    def _transition(self, reminder_id: str, expected_attempts: int, values: dict) -> bool:
+        result = self.session.execute(
+            update(Reminder)
+            .where(
+                col(Reminder.id) == reminder_id,
+                col(Reminder.user_id) == self.user_id,
+                col(Reminder.status) == ReminderStatus.PENDING,
+                col(Reminder.attempts) == expected_attempts,
+            )
+            .values(**values)
+        )
+        self._commit()
+        return result.rowcount == 1
+
+    def claim_reminder(self, reminder_id: str, *, attempts: int, lease_until: datetime) -> bool:
+        """Start delivery attempt `attempts + 1`; the lease keeps other runs away."""
+        values = {"attempts": attempts + 1, "next_attempt_at": ensure_utc(lease_until)}
+        return self._transition(reminder_id, attempts, values)
+
+    def mark_reminder_sent(self, reminder_id: str, *, attempts: int, sent_at: datetime) -> bool:
+        values = {
+            "status": ReminderStatus.SENT,
+            "sent_at": ensure_utc(sent_at),
+            "next_attempt_at": None,
+            "last_error": None,
+        }
+        return self._transition(reminder_id, attempts, values)
+
+    def mark_reminder_failed(
+        self,
+        reminder_id: str,
+        *,
+        attempts: int,
+        error: str,
+        retry_at: datetime | None,
+    ) -> bool:
+        """Record a failed attempt: retry at `retry_at`, or FAILED for good when None."""
+        values = {
+            "status": ReminderStatus.PENDING if retry_at else ReminderStatus.FAILED,
+            "next_attempt_at": ensure_utc(retry_at) if retry_at else None,
+            "last_error": error,
+        }
+        return self._transition(reminder_id, attempts, values)
+
     def save_reminder(self, reminder: Reminder) -> Reminder:
         if reminder.user_id != self.user_id:
             raise NotFoundError("reminder")
