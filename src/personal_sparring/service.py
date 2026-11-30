@@ -91,7 +91,9 @@ class ConversationService:
                 )
 
                 with Session(self.engine) as session:
-                    TenantRepository(session, user_id).add_log("assistant", output.reply)
+                    TenantRepository(session, user_id).add_log(
+                        "assistant", output.reply, node=output.log_node
+                    )
             reply = output.reply
             buttons = [Button(**b) for b in output.buttons] or None
         except Exception as exc:  # noqa: BLE001 - never lose a turn silently

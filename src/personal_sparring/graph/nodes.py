@@ -1,0 +1,148 @@
+"""The six graph nodes (S11).
+
+Phase 3 wires the real routing and minimal contexts; specialist behaviour beyond a free
+LLM reply (Case A/B blocks, onboarding interview, chronicle, reminders, auditor checks)
+arrives in later phases. Every node emits one sanitized `graph.node` log event.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from functools import wraps
+
+from personal_sparring.domain.models import ConversationState, ReminderStatus
+from personal_sparring.graph import replies
+from personal_sparring.graph.context import build_laboral_context, build_personal_context
+from personal_sparring.graph.prompts import LABORAL_SYSTEM_PROMPT, PERSONAL_SYSTEM_PROMPT
+from personal_sparring.graph.routing import (
+    Action,
+    Target,
+    classify_intent,
+    decision_from_intent,
+    route_turn,
+)
+from personal_sparring.graph.state import GraphDeps, TurnState
+from personal_sparring.observability.logging import hash_user_id, log_event
+from personal_sparring.persistence.repositories import TenantRepository
+
+logger = logging.getLogger("personal_sparring.graph")
+
+UNKNOWN_ACTION_REPLY = "No reconozco esa acción. Escríbeme lo que necesites."
+APPROVED = "APPROVED"
+END_ROUTE = "end"
+
+NodeFn = Callable[[TurnState], TurnState]
+
+
+def instrumented(name: str, fn: NodeFn) -> NodeFn:
+    """Log node name, hashed user, duration and outcome; never text or exception messages."""
+
+    @wraps(fn)
+    def wrapper(state: TurnState) -> TurnState:
+        started = time.perf_counter()
+        outcome = "ok"
+        try:
+            result = fn(state)
+            if "reply" in result:
+                result = {**result, "reply_node": name}
+            return result
+        except Exception as exc:
+            outcome = f"error:{type(exc).__name__}"
+            raise
+        finally:
+            log_event(
+                logger,
+                "graph.node",
+                node=name,
+                user=hash_user_id(state["user_id"]),
+                outcome=outcome,
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+
+    return wrapper
+
+
+class Nodes:
+    def __init__(self, deps: GraphDeps) -> None:
+        self.deps = deps
+
+    # ------------------------------------------------------------------ orquestador
+    def orquestador(self, state: TurnState) -> TurnState:
+        text = state.get("text", "")
+        with self.deps.session_factory() as session:
+            repo = TenantRepository(session, state["user_id"])
+            user_state = repo.get_user().state
+            awaiting_time = bool(repo.list_reminders([ReminderStatus.AWAITING_TIME]))
+        decision = route_turn(
+            text=text,
+            callback_data=state.get("callback_data"),
+            state=user_state,
+            has_awaiting_time_reminder=awaiting_time,
+        )
+        update: TurnState = {"intent": None, "topic_closed": False, "needs_audit": False}
+        if decision.target is Target.CLASSIFY:
+            classification = classify_intent(self.deps.llm, text)
+            decision = decision_from_intent(classification)
+            if classification is not None:
+                update["intent"] = classification.intent
+                update["topic_closed"] = classification.topic_closed
+        if decision.target is Target.REPLY:
+            reply = replies.HELP_REPLY if decision.action is Action.HELP else UNKNOWN_ACTION_REPLY
+            return {**update, "route": END_ROUTE, "action": decision.action.value, "reply": reply}
+        return {**update, "route": decision.target.value, "action": decision.action.value}
+
+    # ---------------------------------------------------------------------- laboral
+    def laboral(self, state: TurnState) -> TurnState:
+        text = state.get("text", "")
+        with self.deps.session_factory() as session:
+            context = build_laboral_context(
+                TenantRepository(session, state["user_id"]), current_text=text
+            )
+        messages = context.to_messages(LABORAL_SYSTEM_PROMPT, text)
+        return {"reply": self.deps.llm.complete(messages, purpose="laboral"), "needs_audit": True}
+
+    # --------------------------------------------------------------------- personal
+    def personal(self, state: TurnState) -> TurnState:
+        action = state.get("action")
+        if action in (Action.START, Action.ONBOARDING):
+            return {"reply": replies.WELCOME_REPLY, "needs_audit": False}
+        if action == Action.SKIP_ONBOARDING:
+            with self.deps.session_factory() as session:
+                TenantRepository(session, state["user_id"]).set_state(ConversationState.ACTIVE)
+            return {"reply": replies.SKIP_ONBOARDING_REPLY, "needs_audit": False}
+        text = state.get("text", "")
+        with self.deps.session_factory() as session:
+            context = build_personal_context(
+                TenantRepository(session, state["user_id"]), current_text=text
+            )
+        messages = context.to_messages(PERSONAL_SYSTEM_PROMPT, text)
+        return {"reply": self.deps.llm.complete(messages, purpose="personal"), "needs_audit": True}
+
+    # ---------------------------------------------------------------------- memoria
+    def memoria(self, state: TurnState) -> TurnState:
+        action = state.get("action")
+        if action in (Action.PROFILE, Action.FRONTS):
+            with self.deps.session_factory() as session:
+                repo = TenantRepository(session, state["user_id"])
+                fronts = repo.list_fronts()
+                if action == Action.FRONTS:
+                    reply = replies.fronts_summary(fronts)
+                else:
+                    reply = replies.profile_summary(repo.get_profile(), len(fronts))
+            return {"reply": reply, "needs_audit": False}
+        if action == Action.PROFILE_UPDATE:
+            return {"reply": replies.PROFILE_UPDATE_SOON_REPLY, "needs_audit": False}
+        # /bitacora, chronicle callbacks and text confirmations: Phase 5.
+        return {"reply": replies.CHRONICLE_SOON_REPLY, "needs_audit": False}
+
+    # --------------------------------------------------------------------- reminder
+    def reminder(self, state: TurnState) -> TurnState:
+        # /recordatorios, reminders awaiting a time and new requests: Phase 6.
+        return {"reply": replies.REMINDERS_SOON_REPLY, "needs_audit": False}
+
+    # ---------------------------------------------------------------------- auditor
+    def auditor(self, state: TurnState) -> TurnState:
+        # Phase 4 adds the deterministic and LLM checks with up to 2 retries.
+        return {"audit_verdict": APPROVED}

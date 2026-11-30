@@ -13,12 +13,26 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 
-from personal_sparring.graph.prompts import SKELETON_SYSTEM_PROMPT, fence_user_input
-from personal_sparring.graph.state import GraphDeps, TurnOutput, TurnState
-from personal_sparring.llm.base import LLMUnavailableError, Message
+from personal_sparring.graph.nodes import (
+    END_ROUTE,
+    UNKNOWN_ACTION_REPLY,
+    Nodes,
+    instrumented,
+)
+from personal_sparring.graph.state import RUNNER_NODE, GraphDeps, TurnOutput, TurnState
+from personal_sparring.llm.base import LLMUnavailableError
 from personal_sparring.observability.logging import hash_user_id, log_event
 
 logger = logging.getLogger("personal_sparring.graph")
+
+__all__ = [
+    "FALLBACK_REPLY",
+    "NOT_CONFIGURED_REPLY",
+    "UNKNOWN_ACTION_REPLY",
+    "GraphRunner",
+    "build_graph",
+    "make_checkpointer",
+]
 
 NOT_CONFIGURED_REPLY = (
     "⚙️ El modelo de IA no está configurado todavía. Revisa LLM_PROVIDER y su API key."
@@ -26,7 +40,8 @@ NOT_CONFIGURED_REPLY = (
 FALLBACK_REPLY = (
     "⚠️ No he podido procesar tu mensaje ahora mismo. Inténtalo de nuevo en unos minutos."
 )
-UNKNOWN_ACTION_REPLY = "No reconozco esa acción. Escríbeme lo que necesites."
+
+SPECIALISTS = ("laboral", "personal", "memoria", "reminder")
 
 
 def make_checkpointer(spec: str) -> BaseCheckpointSaver:
@@ -37,27 +52,27 @@ def make_checkpointer(spec: str) -> BaseCheckpointSaver:
     return SqliteSaver(sqlite3.connect(spec, check_same_thread=False))
 
 
+def _after_specialist(state: TurnState) -> str:
+    # Every LLM-produced reply passes through the auditor; deterministic ones end here.
+    return "auditor" if state.get("needs_audit") else END_ROUTE
+
+
 def build_graph(deps: GraphDeps, checkpointer: BaseCheckpointSaver) -> Any:
-    def orquestador(state: TurnState) -> TurnState:
-        if state.get("callback_data"):
-            return {"route": "done", "reply": UNKNOWN_ACTION_REPLY}
-        return {"route": "personal"}
-
-    def personal(state: TurnState) -> TurnState:
-        messages = [
-            Message("system", SKELETON_SYSTEM_PROMPT),
-            Message("user", fence_user_input(state.get("text", ""))),
-        ]
-        return {"reply": deps.llm.complete(messages, purpose="personal")}
-
+    """Exactly six nodes (S11): orquestador -> specialist -> (auditor) -> END."""
+    nodes = Nodes(deps)
     graph = StateGraph(TurnState)
-    graph.add_node("orquestador", orquestador)
-    graph.add_node("personal", personal)
+    for name in ("orquestador", *SPECIALISTS, "auditor"):
+        graph.add_node(name, instrumented(name, getattr(nodes, name)))
+
     graph.add_edge(START, "orquestador")
     graph.add_conditional_edges(
-        "orquestador", lambda s: s["route"], {"personal": "personal", "done": END}
+        "orquestador",
+        lambda s: s["route"],
+        {**{name: name for name in SPECIALISTS}, END_ROUTE: END},
     )
-    graph.add_edge("personal", END)
+    for name in SPECIALISTS:
+        graph.add_conditional_edges(name, _after_specialist, {"auditor": "auditor", END_ROUTE: END})
+    graph.add_edge("auditor", END)
     return graph.compile(checkpointer=checkpointer)
 
 
@@ -75,6 +90,11 @@ class GraphRunner:
             "text": text,
             "callback_data": callback_data,
             "route": "",
+            "action": "",
+            "intent": None,
+            "topic_closed": False,
+            "needs_audit": False,
+            "audit_verdict": None,
             "reply": "",
             "buttons": [],
         }
@@ -84,12 +104,20 @@ class GraphRunner:
             # drop them to bound growth and keep raw text out of long-term storage.
             self.graph.checkpointer.delete_thread(user_id)
             result = self.graph.invoke(fresh, config={"configurable": {"thread_id": user_id}})
-            reply = result.get("reply") or FALLBACK_REPLY
-            buttons = result.get("buttons") or []
+            if result.get("reply"):
+                output = TurnOutput(
+                    reply=result["reply"],
+                    buttons=result.get("buttons") or [],
+                    node=result.get("reply_node") or RUNNER_NODE,
+                    llm_generated=bool(result.get("needs_audit")),
+                )
+            else:
+                output = TurnOutput(reply=FALLBACK_REPLY, buttons=[])
         except LLMUnavailableError:
-            outcome, reply, buttons = "llm_unavailable", NOT_CONFIGURED_REPLY, []
+            outcome, output = "llm_unavailable", TurnOutput(reply=NOT_CONFIGURED_REPLY, buttons=[])
         except Exception as exc:  # noqa: BLE001 - never crash the turn; log type only
-            outcome, reply, buttons = f"error:{type(exc).__name__}", FALLBACK_REPLY, []
+            outcome = f"error:{type(exc).__name__}"
+            output = TurnOutput(reply=FALLBACK_REPLY, buttons=[])
         log_event(
             logger,
             "graph.turn",
@@ -98,4 +126,4 @@ class GraphRunner:
             duration_ms=round((time.perf_counter() - started) * 1000),
             text_len=len(text),
         )
-        return TurnOutput(reply=reply, buttons=buttons)
+        return output

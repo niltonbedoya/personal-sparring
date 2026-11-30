@@ -1,0 +1,116 @@
+"""D2 / CLAUDE.md §10 end to end: deterministic replies (profile and fronts dumps) are
+logged but never replayed into another case's LLM context through history."""
+
+from __future__ import annotations
+
+import json
+
+from fastapi.testclient import TestClient
+from sqlmodel import Session, select
+
+from personal_sparring.api.app import create_app
+from personal_sparring.domain.models import ConversationLog, ConversationState, FrontWeight
+from personal_sparring.graph.state import TurnOutput
+from personal_sparring.llm.base import FakeLLM
+from personal_sparring.notifier import RecordingNotifier
+from personal_sparring.persistence.repositories import TenantRepository, UserDirectory
+from tests.conftest import ALLOWED_CHAT, TEST_SECRET
+
+HEADERS = {"X-Webhook-Secret": TEST_SECRET}
+PROFILE_VALUES = ("COG-MARK", "REL-MARK", "PRIO-MARK", "ROLE-MARK", "BIAS-MARK")
+FRONT_VALUES = ("FRONT-MARK", "STATUS-MARK", "MILESTONE-MARK")
+
+
+def intent(name: str) -> str:
+    return json.dumps({"intent": name, "confidence": 0.9, "topic_closed": False})
+
+
+def setup(settings, script):
+    llm = FakeLLM(script)
+    notifier = RecordingNotifier()
+    app = create_app(settings, llm=llm, notifier=notifier, checkpointer="memory")
+    with Session(app.state.container.engine) as session:
+        user = UserDirectory(session).create_for_chat(ALLOWED_CHAT, timezone="Europe/Madrid")
+        repo = TenantRepository(session, user.id)
+        repo.set_state(ConversationState.ACTIVE)
+        repo.upsert_profile(
+            role_context="ROLE-MARK",
+            professional_biases=["BIAS-MARK"],
+            life_priorities="PRIO-MARK",
+            relational_dynamics="REL-MARK",
+            cognitive_style="COG-MARK",
+        )
+        repo.upsert_front(
+            "FRONT-MARK",
+            weight=FrontWeight.HIGH,
+            status="STATUS-MARK",
+            next_milestone="MILESTONE-MARK",
+        )
+    return app, TestClient(app), llm, notifier
+
+
+def post(client, update_id: int, text: str) -> None:
+    payload = {"update_id": update_id, "chat_id": ALLOWED_CHAT, "text": text, "from_name": "T"}
+    assert client.post("/webhook/telegram", json=payload, headers=HEADERS).status_code == 200
+
+
+def prompt_of(call) -> str:
+    return "\n".join(m.content for m in call.messages)
+
+
+def test_profile_dump_never_reaches_the_laboral_llm(settings):
+    _app, client, llm, notifier = setup(
+        settings, {"intent": [intent("laboral")], "laboral": ["consejo laboral"]}
+    )
+    post(client, 1, "/perfil")
+    assert "COG-MARK" in notifier.sent[0].text  # the user did see their profile
+    post(client, 2, "¿Acepto otro cliente?")
+    laboral = prompt_of(llm.calls[-1])
+    assert llm.purposes() == ["intent", "laboral"]
+    for value in ("COG-MARK", "REL-MARK", "PRIO-MARK", "ROLE-MARK"):
+        assert value not in laboral
+    assert "/perfil" not in laboral
+
+
+def test_fronts_dump_never_reaches_the_personal_llm(settings):
+    _app, client, llm, notifier = setup(
+        settings, {"intent": [intent("personal")], "personal": ["consejo personal"]}
+    )
+    post(client, 1, "/frentes")
+    assert "FRONT-MARK" in notifier.sent[0].text
+    post(client, 2, "Discutí con mi hermano")
+    personal = prompt_of(llm.calls[-1])
+    for value in (*FRONT_VALUES, "BIAS-MARK"):
+        assert value not in personal
+    assert "/frentes" not in personal
+
+
+def test_llm_conversation_turns_still_appear_in_history(settings):
+    _app, client, llm, _notifier = setup(
+        settings,
+        {
+            "intent": [intent("personal"), intent("personal")],
+            "personal": ["PRIMERA-RESPUESTA", "segunda"],
+        },
+    )
+    post(client, 1, "PRIMER-MENSAJE")
+    post(client, 2, "segundo mensaje")
+    second = llm.calls[-1].messages
+    assert any(m.role == "user" and "PRIMER-MENSAJE" in m.content for m in second)
+    assert any(m.role == "assistant" and m.content == "PRIMERA-RESPUESTA" for m in second)
+
+
+def test_assistant_logs_record_the_producing_node(settings):
+    app, client, _llm, _notifier = setup(
+        settings, {"intent": [intent("laboral")], "laboral": ["consejo"]}
+    )
+    post(client, 1, "/perfil")
+    post(client, 2, "¿Acepto otro cliente?")
+    with Session(app.state.container.engine) as session:
+        nodes = session.exec(
+            select(ConversationLog.node)
+            .where(ConversationLog.role == "assistant")
+            .order_by(ConversationLog.id)
+        ).all()
+    fixed = TurnOutput(reply="", buttons=[], node="memoria", llm_generated=False).log_node
+    assert nodes == [fixed, "laboral"]

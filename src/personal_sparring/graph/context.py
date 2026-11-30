@@ -1,0 +1,187 @@
+"""Minimal context per case (D2).
+
+Each builder reads only through a `TenantRepository` (always `user_id`-scoped) and keeps
+an explicit whitelist of fields: nothing outside it ever reaches the LLM provider.
+User-authored text (history turns and the current message) is fenced as untrusted data;
+profile data travels as JSON in a separate fenced `<user_context>` block.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from personal_sparring.domain.clock import utcnow
+from personal_sparring.domain.models import (
+    ActiveFront,
+    ChronicleCategory,
+    ChronicleEntry,
+    FrontWeight,
+)
+from personal_sparring.graph.prompts import (
+    fence_user_context,
+    fence_user_input,
+    neutralize_tags,
+)
+from personal_sparring.llm.base import Message
+from personal_sparring.persistence.repositories import TenantRepository
+
+HISTORY_TURNS = 6
+MEMORIA_TURNS = 12
+TURN_MAX_CHARS = 500
+KEY_DECISIONS_LIMIT = 3
+PEOPLE_DYNAMICS_LIMIT = 5
+COGNITIVE_STYLE_MAX_CHARS = 1500
+RELATIONAL_DYNAMICS_MAX_CHARS = 1500
+LIFE_PRIORITIES_MAX_CHARS = 800
+FRONTS_LIMIT = 15
+FRONT_FIELD_MAX_CHARS = 200
+BIASES_LIMIT = 10
+BIAS_MAX_CHARS = 200
+CHRONICLE_FIELD_MAX_CHARS = 300
+# Heaviest fronts first when the cap applies; released fronts matter least.
+_FRONT_PRIORITY = [
+    FrontWeight.HIGH,
+    FrontWeight.MEDIUM,
+    FrontWeight.LOW,
+    FrontWeight.UNKNOWN,
+    FrontWeight.RELEASED,
+]
+# Nodes whose replies are LLM conversation (see `TurnOutput.log_node`).
+LLM_REPLY_NODES = frozenset({"laboral", "personal"})
+
+
+@dataclass(frozen=True)
+class Turn:
+    role: str  # "user" | "assistant"
+    content: str
+
+
+@dataclass(frozen=True)
+class CaseContext:
+    case: str
+    data: dict[str, Any]
+    history: tuple[Turn, ...] = ()
+
+    def render_data(self) -> str:
+        return json.dumps(self.data, ensure_ascii=False, indent=1)
+
+    def to_messages(self, system_prompt: str, current_text: str) -> list[Message]:
+        messages = [
+            Message("system", system_prompt),
+            Message("user", fence_user_context(self.render_data())),
+        ]
+        for turn in self.history:
+            if turn.role == "user":
+                messages.append(Message("user", fence_user_input(turn.content)))
+            else:
+                messages.append(Message("assistant", neutralize_tags(turn.content)))
+        messages.append(Message("user", fence_user_input(current_text)))
+        return messages
+
+
+def truncate(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def recent_history(repo: TenantRepository, *, turns: int, current_text: str) -> tuple[Turn, ...]:
+    """Last `turns` conversational messages, each truncated to `TURN_MAX_CHARS`.
+
+    Only free user text and LLM replies count: commands and deterministic replies (profile
+    and fronts dumps, help, placeholders) are skipped, otherwise they would smuggle fields
+    outside the case whitelist into the prompt. The current message (already logged by
+    the service before the graph runs) is excluded.
+    """
+    logs = repo.recent_conversation(turns + 1, assistant_nodes=LLM_REPLY_NODES)
+    if logs and current_text and logs[-1].role == "user" and logs[-1].content == current_text:
+        logs = logs[:-1]
+    return tuple(
+        Turn(role=log.role, content=truncate(log.content, TURN_MAX_CHARS))
+        for log in logs[max(0, len(logs) - turns) :]
+    )
+
+
+def top_fronts(repo: TenantRepository) -> list[ActiveFront]:
+    """At most `FRONTS_LIMIT` fronts, heaviest first (then by name)."""
+    fronts = sorted(repo.list_fronts(), key=lambda f: (_FRONT_PRIORITY.index(f.weight), f.name_key))
+    return fronts[:FRONTS_LIMIT]
+
+
+def _entry(entry: ChronicleEntry, *, with_person: bool) -> dict[str, Any]:
+    data = {
+        "period": entry.period,
+        "title": entry.title,
+        "summary": truncate(entry.summary, CHRONICLE_FIELD_MAX_CHARS),
+        "learning": truncate(entry.learning, CHRONICLE_FIELD_MAX_CHARS),
+        "criterion": truncate(entry.criterion, CHRONICLE_FIELD_MAX_CHARS),
+    }
+    if with_person:
+        data["person"] = entry.person or ""
+    return data
+
+
+def build_laboral_context(repo: TenantRepository, *, current_text: str) -> CaseContext:
+    profile = repo.get_profile()
+    fronts = [
+        {
+            "name": front.name,
+            "weight": front.weight.value,
+            "status": truncate(front.status, FRONT_FIELD_MAX_CHARS),
+            "next_milestone": truncate(front.next_milestone, FRONT_FIELD_MAX_CHARS),
+        }
+        for front in top_fronts(repo)
+    ]
+    decisions = repo.recent_chronicle(ChronicleCategory.KEY_DECISIONS, KEY_DECISIONS_LIMIT)
+    return CaseContext(
+        case="laboral",
+        data={
+            "fronts": fronts,
+            "professional_biases": [
+                truncate(bias, BIAS_MAX_CHARS)
+                for bias in (profile.professional_biases if profile else [])[:BIASES_LIMIT]
+            ],
+            "decisions": [_entry(e, with_person=False) for e in decisions],
+        },
+        history=recent_history(repo, turns=HISTORY_TURNS, current_text=current_text),
+    )
+
+
+def build_personal_context(repo: TenantRepository, *, current_text: str) -> CaseContext:
+    profile = repo.get_profile()
+    people = repo.recent_chronicle(ChronicleCategory.PEOPLE_DYNAMICS, PEOPLE_DYNAMICS_LIMIT)
+    return CaseContext(
+        case="personal",
+        data={
+            "cognitive_style": truncate(
+                profile.cognitive_style if profile else "", COGNITIVE_STYLE_MAX_CHARS
+            ),
+            "relational_dynamics": truncate(
+                profile.relational_dynamics if profile else "", RELATIONAL_DYNAMICS_MAX_CHARS
+            ),
+            "life_priorities": truncate(
+                profile.life_priorities if profile else "", LIFE_PRIORITIES_MAX_CHARS
+            ),
+            "people_dynamics": [_entry(e, with_person=True) for e in people],
+        },
+        history=recent_history(repo, turns=HISTORY_TURNS, current_text=current_text),
+    )
+
+
+def build_memoria_context(repo: TenantRepository, *, current_text: str) -> CaseContext:
+    return CaseContext(
+        case="memoria",
+        data={"front_names": [front.name for front in top_fronts(repo)]},
+        history=recent_history(repo, turns=MEMORIA_TURNS, current_text=current_text),
+    )
+
+
+def build_reminder_context(repo: TenantRepository, *, now: datetime | None = None) -> CaseContext:
+    timezone = repo.get_user().timezone
+    local_now = (now or utcnow()).astimezone(ZoneInfo(timezone))
+    return CaseContext(
+        case="reminder",
+        data={"timezone": timezone, "local_now": local_now.isoformat(timespec="seconds")},
+    )
