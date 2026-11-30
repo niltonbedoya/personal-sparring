@@ -26,6 +26,7 @@ from personal_sparring.graph.prompts import (
     fence_user_input,
     neutralize_tags,
 )
+from personal_sparring.graph.replies import TOPIC_CLOSED_SUGGESTION, TOPIC_SUGGESTION_SEPARATOR
 from personal_sparring.llm.base import Message
 from personal_sparring.persistence.repositories import TenantRepository
 
@@ -87,6 +88,14 @@ def truncate(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+_TOPIC_SUFFIX = f"{TOPIC_SUGGESTION_SEPARATOR}{TOPIC_CLOSED_SUGGESTION}"
+
+
+def without_topic_suggestion(text: str) -> str:
+    """Drop the deterministic `/bitacora` suggestion appended after the audit (D6)."""
+    return text.removesuffix(_TOPIC_SUFFIX)
+
+
 def recent_history(repo: TenantRepository, *, turns: int, current_text: str) -> tuple[Turn, ...]:
     """Last `turns` conversational messages, each truncated to `TURN_MAX_CHARS`.
 
@@ -99,9 +108,13 @@ def recent_history(repo: TenantRepository, *, turns: int, current_text: str) -> 
     if logs and current_text and logs[-1].role == "user" and logs[-1].content == current_text:
         logs = logs[:-1]
     return tuple(
-        Turn(role=log.role, content=truncate(log.content, TURN_MAX_CHARS))
+        Turn(role=log.role, content=truncate(_replayable(log), TURN_MAX_CHARS))
         for log in logs[max(0, len(logs) - turns) :]
     )
+
+
+def _replayable(log) -> str:
+    return without_topic_suggestion(log.content) if log.role == "assistant" else log.content
 
 
 def top_fronts(repo: TenantRepository) -> list[ActiveFront]:

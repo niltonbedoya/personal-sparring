@@ -244,7 +244,9 @@ CHRONICLE_NO_PENDING_REPLY = (
 )
 CHRONICLE_SAVE_BUTTON = "Guardar"
 CHRONICLE_DISCARD_BUTTON = "Descartar"
-# Appended (after audit) to an approved reply when the classifier saw the topic closed.
+# Appended (after audit) to an approved reply when the classifier saw the topic closed;
+# stripped again before the reply is replayed as history (`context.recent_history`).
+TOPIC_SUGGESTION_SEPARATOR = "\n\n"
 TOPIC_CLOSED_SUGGESTION = (
     "📓 Si quieres conservar lo que hemos concluido, usa /bitacora y te propongo una "
     "entrada para que la revises."
