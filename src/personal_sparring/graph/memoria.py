@@ -20,22 +20,26 @@ from zoneinfo import ZoneInfo
 
 from personal_sparring.domain.clock import utcnow
 from personal_sparring.domain.models import (
+    ActiveFront,
     ChronicleCategory,
     ChronicleProposal,
     ConversationState,
+    FrontWeight,
     ProposalStatus,
 )
 from personal_sparring.graph import replies
 from personal_sparring.graph.context import (
+    FRONT_FIELD_MAX_CHARS,
     CaseContext,
     build_memoria_context,
     truncate,
 )
 from personal_sparring.graph.prompts import (
     CHRONICLE_DRAFT_SYSTEM_PROMPT,
+    FRONT_CHANGES_SYSTEM_PROMPT,
 )
 from personal_sparring.graph.routing import structured_or_none
-from personal_sparring.graph.schemas import ChronicleDraft
+from personal_sparring.graph.schemas import ChronicleDraft, FrontChange, ProfileUpdate
 from personal_sparring.llm.base import LLMClient, LLMError, LLMUnavailableError
 from personal_sparring.persistence.repositories import TenantRepository
 
@@ -198,5 +202,56 @@ def resolve_latest(session_factory, user_id: str, verb: str) -> MemoriaReply:
 
 
 # ----------------------------------------------------------- free-text front changes
+def _field(value: str | None) -> str | None:
+    text = " ".join((value or "").split())
+    return truncate(text, FRONT_FIELD_MAX_CHARS) if text else None
+
+
+def apply_change(repo: TenantRepository, change: FrontChange) -> tuple[str, ActiveFront] | None:
+    """Apply one change through `upsert_front`; None when it changes nothing.
+
+    `change` and `release` only touch fronts the user already has (tenant-scoped lookup);
+    `add` of an existing front behaves like `change`.
+    """
+    name = truncate(" ".join(change.name.split()), FRONT_NAME_MAX_CHARS)
+    existing = repo.find_front(name)
+    status, milestone = _field(change.status), _field(change.next_milestone)
+    weight = FrontWeight(change.weight) if change.weight else None
+    if change.action == "release" or weight == FrontWeight.RELEASED:
+        if existing is None:
+            return None
+        front = repo.upsert_front(
+            existing.name, weight=FrontWeight.RELEASED, status=status, next_milestone=milestone
+        )
+        return replies.FRONT_RELEASED, front
+    if existing is None:
+        if change.action != "add":
+            return None
+        front = repo.upsert_front(
+            name, weight=weight or FrontWeight.UNKNOWN, status=status, next_milestone=milestone
+        )
+        return replies.FRONT_ADDED, front
+    if weight is None and status is None and milestone is None:
+        return None
+    front = repo.upsert_front(existing.name, weight=weight, status=status, next_milestone=milestone)
+    return replies.FRONT_CHANGED, front
+
+
 def change_fronts(session_factory, llm: LLMClient, user_id: str, text: str) -> MemoriaReply:
-    return MemoriaReply(replies.NO_PROFILE_CHANGES_REPLY, [])
+    context = memoria_context(session_factory, user_id, text)
+    messages = context.to_messages(FRONT_CHANGES_SYSTEM_PROMPT, text)
+    # Provider failures propagate (runner fallback, a single call), as in every node.
+    answer = structured_or_none(llm, messages, ProfileUpdate, purpose="memoria")
+    if answer is None or not answer.changes:
+        return MemoriaReply(replies.NO_PROFILE_CHANGES_REPLY, [])
+    with session_factory() as session:
+        repo = TenantRepository(session, user_id, autocommit=False)
+        applied = [
+            result
+            for change in answer.changes[:MAX_FRONT_CHANGES]
+            if (result := apply_change(repo, change)) is not None
+        ]
+        session.commit()
+        if not applied:
+            return MemoriaReply(replies.NO_PROFILE_CHANGES_REPLY, [])
+        return MemoriaReply(replies.front_changes_summary(applied), [])

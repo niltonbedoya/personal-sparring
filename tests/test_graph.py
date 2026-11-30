@@ -284,7 +284,7 @@ def test_memoria_intent_without_detected_changes_changes_nothing(make):
     h = make({"intent": [intent("memoria")], "memoria": [profile_update()]})
     user_id = h.user()
     assert h.turn(user_id, "ya cerré el Proyecto Alfa").reply == NO_PROFILE_CHANGES_REPLY
-    assert h.llm.purposes()[:1] == ["intent"]
+    assert h.llm.purposes() == ["intent", "memoria"]
     with Session(h.engine) as session:
         assert h.repo(session, user_id).list_fronts() == []
 
