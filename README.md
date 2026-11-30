@@ -32,7 +32,8 @@ without flattering you.
 |---|---|---|
 | 🧭 | **Case A — work, business, time and load decisions.** Cold distillation, load and bias check against your real active fronts, 3 filter questions, smallest reversible next step. | ✅ |
 | 🤝 | **Case B — personal conflicts.** Separates facts from interpretation, detects your habitual response bias, proposes a calm and firm boundary. | ✅ |
-| 📓 | **Evolving chronicle.** Drafts key decisions and people dynamics; **nothing is saved without your explicit `Guardar`**. | 🚧 Phase 5 |
+| 📓 | **Evolving chronicle.** `/bitacora` drafts a key decision or people dynamic from the recent conversation; **nothing is saved without your explicit `Guardar`** (button or text), and a closed topic only gets a suggestion. | ✅ |
+| 🧠 | **Living memory.** Tell it that a front started, changed or closed and it updates your active fronts, with a plain summary of exactly what changed. | ✅ |
 | ⏰ | **Reminders that never fail silently.** "Recuérdame X el martes a las 10" → stored locally, retried, caught up after downtime. | 🚧 Phase 6 |
 | 📊 | **Weekly digest** of active fronts and pending decisions. | 🚧 Phase 6 |
 | 🔀 | **Deterministic orchestrator.** Commands (`/perfil`, `/frentes`, `/bitacora`, `/recordatorios`, `/ayuda`, `/saltar`), buttons and conversation states are routed without the LLM; only free text is classified, and each specialist gets a **minimal, whitelisted context**. | ✅ |
@@ -122,7 +123,7 @@ docs/               # configuration, profile template (docs/private/ is git-igno
 - [x] **Phase 2** — Walking skeleton: async webhooks, LLM port, n8n notifier, Docker, n8n workflow, CD
 - [x] **Phase 3** — Orchestrator: deterministic routing, LLM intent classification, minimal per-case context, 6-node graph
 - [x] **Phase 4** — Case A / Case B specialists, onboarding interview, auditor with retries
-- [ ] **Phase 5** — Memory & chronicle confirmation
+- [x] **Phase 5** — Memory: chronicle proposals with explicit confirmation, front changes from conversation
 - [ ] **Phase 6** — Reminders engine & weekly digest
 - [ ] **Phase 7** — Deployment & real-usage test
 
