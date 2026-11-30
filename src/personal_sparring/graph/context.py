@@ -15,7 +15,12 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from personal_sparring.domain.clock import utcnow
-from personal_sparring.domain.models import ChronicleCategory, ChronicleEntry
+from personal_sparring.domain.models import (
+    ActiveFront,
+    ChronicleCategory,
+    ChronicleEntry,
+    FrontWeight,
+)
 from personal_sparring.graph.prompts import (
     fence_user_context,
     fence_user_input,
@@ -32,6 +37,19 @@ PEOPLE_DYNAMICS_LIMIT = 5
 COGNITIVE_STYLE_MAX_CHARS = 1500
 RELATIONAL_DYNAMICS_MAX_CHARS = 1500
 LIFE_PRIORITIES_MAX_CHARS = 800
+FRONTS_LIMIT = 15
+FRONT_FIELD_MAX_CHARS = 200
+BIASES_LIMIT = 10
+BIAS_MAX_CHARS = 200
+CHRONICLE_FIELD_MAX_CHARS = 300
+# Heaviest fronts first when the cap applies; released fronts matter least.
+_FRONT_PRIORITY = [
+    FrontWeight.HIGH,
+    FrontWeight.MEDIUM,
+    FrontWeight.LOW,
+    FrontWeight.UNKNOWN,
+    FrontWeight.RELEASED,
+]
 # Nodes whose replies are LLM conversation (see `TurnOutput.log_node`).
 LLM_REPLY_NODES = frozenset({"laboral", "personal"})
 
@@ -86,13 +104,19 @@ def recent_history(repo: TenantRepository, *, turns: int, current_text: str) -> 
     )
 
 
+def top_fronts(repo: TenantRepository) -> list[ActiveFront]:
+    """At most `FRONTS_LIMIT` fronts, heaviest first (then by name)."""
+    fronts = sorted(repo.list_fronts(), key=lambda f: (_FRONT_PRIORITY.index(f.weight), f.name_key))
+    return fronts[:FRONTS_LIMIT]
+
+
 def _entry(entry: ChronicleEntry, *, with_person: bool) -> dict[str, Any]:
     data = {
         "period": entry.period,
         "title": entry.title,
-        "summary": entry.summary,
-        "learning": entry.learning,
-        "criterion": entry.criterion,
+        "summary": truncate(entry.summary, CHRONICLE_FIELD_MAX_CHARS),
+        "learning": truncate(entry.learning, CHRONICLE_FIELD_MAX_CHARS),
+        "criterion": truncate(entry.criterion, CHRONICLE_FIELD_MAX_CHARS),
     }
     if with_person:
         data["person"] = entry.person or ""
@@ -105,17 +129,20 @@ def build_laboral_context(repo: TenantRepository, *, current_text: str) -> CaseC
         {
             "name": front.name,
             "weight": front.weight.value,
-            "status": front.status,
-            "next_milestone": front.next_milestone,
+            "status": truncate(front.status, FRONT_FIELD_MAX_CHARS),
+            "next_milestone": truncate(front.next_milestone, FRONT_FIELD_MAX_CHARS),
         }
-        for front in repo.list_fronts()
+        for front in top_fronts(repo)
     ]
     decisions = repo.recent_chronicle(ChronicleCategory.KEY_DECISIONS, KEY_DECISIONS_LIMIT)
     return CaseContext(
         case="laboral",
         data={
             "fronts": fronts,
-            "professional_biases": list(profile.professional_biases) if profile else [],
+            "professional_biases": [
+                truncate(bias, BIAS_MAX_CHARS)
+                for bias in (profile.professional_biases if profile else [])[:BIASES_LIMIT]
+            ],
             "decisions": [_entry(e, with_person=False) for e in decisions],
         },
         history=recent_history(repo, turns=HISTORY_TURNS, current_text=current_text),
@@ -146,7 +173,7 @@ def build_personal_context(repo: TenantRepository, *, current_text: str) -> Case
 def build_memoria_context(repo: TenantRepository, *, current_text: str) -> CaseContext:
     return CaseContext(
         case="memoria",
-        data={"front_names": [front.name for front in repo.list_fronts()]},
+        data={"front_names": [front.name for front in top_fronts(repo)]},
         history=recent_history(repo, turns=MEMORIA_TURNS, current_text=current_text),
     )
 

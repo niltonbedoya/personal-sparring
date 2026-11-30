@@ -308,3 +308,52 @@ def test_user_text_cannot_forge_a_user_context_block():
 def test_untrusted_rule_covers_user_context():
     assert "<user_context>" in UNTRUSTED_INPUT_RULE
     assert "never" in UNTRUSTED_INPUT_RULE
+
+
+# ------------------------------------------------------------- unbounded field caps
+def test_fronts_are_capped_at_fifteen_keeping_the_heaviest(session):
+    repo = make_user(session, 901)
+    for index in range(16):
+        repo.upsert_front(f"aa-low-{index:02d}", weight=FrontWeight.LOW)
+    repo.upsert_front("zz-high", weight=FrontWeight.HIGH)  # sorts last by name
+    fronts = build_laboral_context(repo, current_text="").data["fronts"]
+    assert len(fronts) == 15
+    assert fronts[0]["name"] == "zz-high"
+    names = build_memoria_context(repo, current_text="").data["front_names"]
+    assert len(names) == 15
+    assert names[0] == "zz-high"
+
+
+def test_front_text_fields_are_capped_and_notes_never_sent(session):
+    repo = make_user(session, 902)
+    repo.upsert_front("Alfa", status="s" * 900, next_milestone="m" * 900, notes="n" * 900)
+    (front,) = build_laboral_context(repo, current_text="").data["fronts"]
+    assert set(front) == {"name", "weight", "status", "next_milestone"}
+    assert 0 < len(front["status"]) <= 200
+    assert 0 < len(front["next_milestone"]) <= 200
+
+
+def test_professional_biases_are_capped_in_count_and_length(session):
+    repo = make_user(session, 903)
+    repo.upsert_profile(professional_biases=[f"{i:02d}" + "b" * 900 for i in range(15)])
+    biases = build_laboral_context(repo, current_text="").data["professional_biases"]
+    assert len(biases) == 10
+    assert [b[:2] for b in biases] == [f"{i:02d}" for i in range(10)]
+    assert all(0 < len(b) <= 200 for b in biases)
+
+
+@pytest.mark.parametrize(
+    ("category", "builder", "key"),
+    [
+        (ChronicleCategory.KEY_DECISIONS, build_laboral_context, "decisions"),
+        (ChronicleCategory.PEOPLE_DYNAMICS, build_personal_context, "people_dynamics"),
+    ],
+)
+def test_chronicle_text_fields_are_capped(session, category, builder, key):
+    repo = make_user(session, 904)
+    repo.import_chronicle_entry(
+        category=category, title="t", summary="s" * 900, learning="l" * 900, criterion="c" * 900
+    )
+    (entry,) = builder(repo, current_text="").data[key]
+    for field in ("summary", "learning", "criterion"):
+        assert 0 < len(entry[field]) <= 300
