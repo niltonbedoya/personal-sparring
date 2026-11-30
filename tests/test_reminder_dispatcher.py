@@ -15,7 +15,11 @@ from sqlmodel import Session
 from personal_sparring.domain.models import ReminderStatus
 from personal_sparring.notifier import DeliveryError, RecordingNotifier
 from personal_sparring.observability.logging import hash_user_id
-from personal_sparring.persistence.repositories import TenantRepository, UserDirectory
+from personal_sparring.persistence.repositories import (
+    CancelOutcome,
+    TenantRepository,
+    UserDirectory,
+)
 from personal_sparring.scheduler.reminders import MAX_ATTEMPTS, dispatch_due
 from tests.graph_support import ListHandler
 
@@ -309,7 +313,8 @@ def test_a_cancelled_reminder_is_not_sent(engine, factory, settings):
     user_id = user(engine)
     reminder_id = reminder(engine, user_id)
     with Session(engine) as session:
-        assert TenantRepository(session, user_id).cancel_reminder(reminder_id)
+        outcome = TenantRepository(session, user_id).cancel_reminder(reminder_id, now=NOW)
+        assert outcome is CancelOutcome.CANCELLED
     notifier = RecordingNotifier()
     run(NOW, factory, notifier, settings)
     assert notifier.sent == []

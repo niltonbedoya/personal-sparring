@@ -54,7 +54,7 @@ HELP_REPLY = (
     "/frentes — tus frentes activos\n"
     "/bitacora — proponer una entrada de bitácora\n"
     "/recordatorios — tus recordatorios pendientes\n"
-    "/cancelar <número> — cancelar un recordatorio\n"
+    "/cancelar <código> — cancelar un recordatorio\n"
     "/saltar — saltar la entrevista inicial\n"
     "/ayuda — esta ayuda\n\n"
     "También puedes escribirme libremente sobre una decisión de trabajo o una situación "
@@ -76,14 +76,22 @@ REMINDER_DROPPED = "🗑️ Vale, no programo «{task}»."
 REMINDER_SUPERSEDED = "🗑️ Dejo «{task}» sin programar y paso a tu nuevo recordatorio."
 REMINDERS_EMPTY_REPLY = "⏰ No tienes recordatorios pendientes."
 REMINDERS_LIST_HEADER = "⏰ Tus recordatorios pendientes:"
-REMINDERS_LIST_ITEM = "{n}. «{task}» — {due} (aviso: {notify})"
+REMINDERS_LIST_ITEM = "• [{code}] «{task}» — {due} (aviso: {notify})"
 REMINDERS_LIST_MORE = "… y {count} más"
-REMINDERS_LIST_FOOTER = "Para cancelar uno: /cancelar <número>"
+REMINDERS_LIST_FOOTER = "Para cancelar uno: /cancelar <código> (por ejemplo /cancelar {code})"
 REMINDER_CANCELLED = "🗑️ Recordatorio cancelado: «{task}»."
 REMINDER_CANCEL_NOT_FOUND_REPLY = (
     "No encuentro ese recordatorio pendiente. Mira los números con /recordatorios."
 )
-REMINDER_CANCEL_USAGE_REPLY = "Usa /cancelar <número> con el número que aparece en /recordatorios."
+REMINDER_CANCEL_USAGE_REPLY = (
+    "Usa /cancelar <código> con el código entre corchetes que aparece en /recordatorios."
+)
+REMINDER_CANCEL_AMBIGUOUS_REPLY = (
+    "Ese código coincide con varios recordatorios. Escribe el código completo de /recordatorios."
+)
+REMINDER_CANCEL_IN_FLIGHT_REPLY = (
+    "⏳ Ese recordatorio ya se está enviando, así que no puedo cancelarlo."
+)
 
 NO_PROFILE_REPLY = (
     "Aún no tengo tu perfil. Puedes contármelo poco a poco o importarlo desde tu archivo Markdown."

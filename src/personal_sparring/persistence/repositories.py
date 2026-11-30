@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 from datetime import datetime
+from enum import StrEnum
 from typing import Any
 
 from sqlalchemy import and_, func, not_, or_, update
@@ -34,6 +35,16 @@ from personal_sparring.domain.models import (
     User,
     UserProfile,
 )
+
+# `Reminder.last_error` while a dispatch run holds the claim: a claimed reminder with an
+# unexpired lease is being delivered and can no longer be cancelled.
+DELIVERY_IN_FLIGHT = "in_flight"
+
+
+class CancelOutcome(StrEnum):
+    CANCELLED = "cancelled"
+    IN_FLIGHT = "in_flight"  # claimed by the dispatcher and its lease has not expired
+    GONE = "gone"  # sent, failed, cancelled, unknown or another user's
 
 
 class NotFoundError(LookupError):
@@ -402,20 +413,48 @@ class TenantRepository:
         )
         return list(self.session.exec(stmt).all())
 
-    def cancel_reminder(self, reminder_id: str) -> bool:
-        """Conditionally cancel a reminder that is still pending or awaiting its time:
-        False when it was already sent, failed, cancelled or belongs to another user."""
+    def find_reminders(self, id_prefix: str, statuses: Sequence[ReminderStatus]) -> list[Reminder]:
+        """This user's reminders whose id starts with `id_prefix` (the `/cancelar` code)."""
+        stmt = select(Reminder).where(
+            Reminder.user_id == self.user_id,
+            col(Reminder.id).startswith(id_prefix, autoescape=True),
+            col(Reminder.status).in_(list(statuses)),
+        )
+        return list(self.session.exec(stmt).all())
+
+    def cancel_reminder(self, reminder_id: str, *, now: datetime) -> CancelOutcome:
+        """Conditionally cancel a reminder that is still pending or awaiting its time and
+        is not being delivered right now (claimed with an unexpired lease)."""
+        now = ensure_utc(now)
+        not_in_flight = or_(
+            col(Reminder.last_error).is_(None),
+            col(Reminder.last_error) != DELIVERY_IN_FLIGHT,
+            col(Reminder.next_attempt_at).is_(None),
+            col(Reminder.next_attempt_at) <= now,
+        )
         result = self.session.execute(
             update(Reminder)
             .where(
                 col(Reminder.id) == reminder_id,
                 col(Reminder.user_id) == self.user_id,
                 col(Reminder.status).in_([ReminderStatus.PENDING, ReminderStatus.AWAITING_TIME]),
+                not_in_flight,
             )
             .values(status=ReminderStatus.CANCELLED)
         )
         self._commit()
-        return result.rowcount == 1
+        if result.rowcount == 1:
+            return CancelOutcome.CANCELLED
+        reminder = self.get_reminder(reminder_id)
+        if (
+            reminder is not None
+            and reminder.status == ReminderStatus.PENDING
+            and reminder.last_error == DELIVERY_IN_FLIGHT
+            and reminder.next_attempt_at is not None
+            and reminder.next_attempt_at > now
+        ):
+            return CancelOutcome.IN_FLIGHT
+        return CancelOutcome.GONE
 
     # Delivery state machine (D7). Every transition is a conditional UPDATE on the
     # attempt counter the caller saw, so two overlapping dispatch runs can never both
@@ -450,8 +489,13 @@ class TenantRepository:
         return result.rowcount == 1
 
     def claim_reminder(self, reminder_id: str, *, attempts: int, lease_until: datetime) -> bool:
-        """Start delivery attempt `attempts + 1`; the lease keeps other runs away."""
-        values = {"attempts": attempts + 1, "next_attempt_at": ensure_utc(lease_until)}
+        """Start delivery attempt `attempts + 1`; the lease keeps other runs (and
+        `/cancelar`) away until it expires."""
+        values = {
+            "attempts": attempts + 1,
+            "next_attempt_at": ensure_utc(lease_until),
+            "last_error": DELIVERY_IN_FLIGHT,
+        }
         return self._transition(reminder_id, attempts, values)
 
     def mark_reminder_sent(self, reminder_id: str, *, attempts: int, sent_at: datetime) -> bool:

@@ -10,6 +10,7 @@ Replies are deterministic (`reminder/static`) and never audited. Stored times ar
 from __future__ import annotations
 
 import dataclasses
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Literal
@@ -22,7 +23,7 @@ from personal_sparring.graph.prompts import REMINDER_SYSTEM_PROMPT, neutralize_t
 from personal_sparring.graph.routing import normalize_word, structured_or_none
 from personal_sparring.graph.schemas import ReminderExtraction
 from personal_sparring.llm.base import LLMClient
-from personal_sparring.persistence.repositories import TenantRepository
+from personal_sparring.persistence.repositories import CancelOutcome, TenantRepository
 from personal_sparring.scheduler.dates import (
     format_local,
     format_local_date,
@@ -39,7 +40,10 @@ LATE_NOTICE = timedelta(minutes=1)
 MAX_FOLLOW_UPS = 3
 CANCEL_WORDS = frozenset({"cancelar", "cancela", "olvidalo", "dejalo", "nada", "no"})
 _DATE_ONLY_LENGTH = len("YYYY-MM-DD")
-LIST_LIMIT = 15
+LIST_LIMIT = 20
+LIST_TASK_MAX_CHARS = 60  # keeps a full list under Telegram's 4096 characters
+CODE_LENGTH = 6  # `/recordatorios` shows the first 6 hex characters of the id
+CODE_PATTERN = re.compile(r"[0-9a-f]{4,32}")
 
 
 class InvalidExtraction(ValueError):
@@ -246,40 +250,47 @@ class ReminderFlow:
         if not pending:
             return replies.REMINDERS_EMPTY_REPLY
         lines = [replies.REMINDERS_LIST_HEADER]
-        for number, reminder in enumerate(pending[:LIST_LIMIT], start=1):
+        for reminder in pending[:LIST_LIMIT]:
             lines.append(
                 replies.REMINDERS_LIST_ITEM.format(
-                    n=number,
-                    task=reminder.task,
+                    code=reminder.id[:CODE_LENGTH],
+                    task=truncate(reminder.task, LIST_TASK_MAX_CHARS),
                     due=self._when(reminder.due_at or reminder.notify_at, zone),
                     notify=self._when(reminder.notify_at, zone),
                 )
             )
         if len(pending) > LIST_LIMIT:
             lines.append(replies.REMINDERS_LIST_MORE.format(count=len(pending) - LIST_LIMIT))
-        lines += ["", replies.REMINDERS_LIST_FOOTER]
+        lines += ["", replies.REMINDERS_LIST_FOOTER.format(code=pending[0].id[:CODE_LENGTH])]
         return "\n".join(lines)
 
     def cancel(self, text: str) -> str:
-        """`/cancelar <n>` cancels the n-th reminder of `/recordatorios`; without a number
-        it drops the reminder that is waiting for its time, if any."""
+        """`/cancelar <código>` cancels the pending reminder whose id starts with the code
+        shown by `/recordatorios` (stable, unlike a position); without a code it drops the
+        reminder waiting for its time, if any. Nothing changes on an unknown, ambiguous or
+        in-flight code."""
         parts = text.split(maxsplit=1)
-        argument = parts[1].strip() if len(parts) > 1 else ""
+        argument = parts[1].strip().casefold() if len(parts) > 1 else ""
         with self.session_factory() as session:
             repo = TenantRepository(session, self.user_id)
             if not argument:
                 waiting = repo.list_reminders([ReminderStatus.AWAITING_TIME])
-                if waiting and repo.cancel_reminder(waiting[-1].id):
+                outcome = repo.cancel_reminder(waiting[-1].id, now=self.now) if waiting else None
+                if outcome is CancelOutcome.CANCELLED:
                     return replies.REMINDER_DROPPED.format(task=waiting[-1].task)
                 return replies.REMINDER_CANCEL_USAGE_REPLY
-            if not argument.isdecimal():
+            if not CODE_PATTERN.fullmatch(argument):
                 return replies.REMINDER_CANCEL_USAGE_REPLY
-            index = int(argument)
-            pending = repo.pending_reminders()[:LIST_LIMIT]
-            if not 1 <= index <= len(pending):
+            matches = repo.find_reminders(argument, [ReminderStatus.PENDING])
+            if len(matches) > 1:
+                return replies.REMINDER_CANCEL_AMBIGUOUS_REPLY
+            if not matches:
                 return replies.REMINDER_CANCEL_NOT_FOUND_REPLY
-            target = pending[index - 1]
-            if not repo.cancel_reminder(target.id):  # sent or cancelled meanwhile
+            target = matches[0]
+            outcome = repo.cancel_reminder(target.id, now=self.now)
+            if outcome is CancelOutcome.IN_FLIGHT:
+                return replies.REMINDER_CANCEL_IN_FLIGHT_REPLY
+            if outcome is CancelOutcome.GONE:  # sent or cancelled meanwhile
                 return replies.REMINDER_CANCEL_NOT_FOUND_REPLY
             return replies.REMINDER_CANCELLED.format(task=target.task)
 
