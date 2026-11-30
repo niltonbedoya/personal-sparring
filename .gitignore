@@ -1,0 +1,47 @@
+# =============================================================
+# personal-sparring — strict ignore rules (Local-First privacy)
+# NEVER remove the PRIVATE DATA block. See CLAUDE.md §2.
+# =============================================================
+
+# --- PRIVATE DATA (must never reach Git) ---
+docs/private/
+data/
+logs/
+*.db
+*.db-*
+*.sqlite
+*.sqlite*
+*.sqlite3
+
+# --- Secrets ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# --- Tooling / local agent state ---
+.codegraph/
+.claude/settings.local.json
+
+# --- OS / editors ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
