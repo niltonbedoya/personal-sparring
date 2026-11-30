@@ -17,6 +17,18 @@ DEPLOY_DIR="${DEPLOY_DIR:-apps/personal-sparring}"
 API_PORT="${API_PORT:-8095}"
 REF="${1:-origin/main}"
 
+# Guard rails: the remote directory is wiped on every deploy, so it must be a dedicated,
+# relative, at-least-two-level path with safe characters (never ".", "..", "apps", "/x").
+if [[ ! "$DEPLOY_DIR" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$ ]] \
+  || [[ "/$DEPLOY_DIR/" == */../* || "/$DEPLOY_DIR/" == */./* ]]; then
+  echo "!! unsafe DEPLOY_DIR '${DEPLOY_DIR}'" >&2
+  exit 2
+fi
+if [[ ! "$API_PORT" =~ ^[0-9]{2,5}$ ]]; then
+  echo "!! invalid API_PORT '${API_PORT}'" >&2
+  exit 2
+fi
+
 git fetch -q origin
 SHA="$(git rev-parse "$REF")"
 echo "==> Deploying ${SHA:0:12} to ${DEPLOY_HOST}:${DEPLOY_DIR}"
@@ -28,7 +40,10 @@ if [[ "$CI_STATUS" != "success" ]]; then
 fi
 
 # Replace the code but keep .env and docker-compose.override.yml on the server.
+# Only wipe a directory that is new/empty or was created by a previous deploy (REVISION).
 ssh "$DEPLOY_HOST" "mkdir -p '$DEPLOY_DIR' && cd '$DEPLOY_DIR' && \
+  if [ -n \"\$(ls -A | grep -vxE '\\.env|docker-compose\\.override\\.yml')\" ] && [ ! -f REVISION ]; then \
+    echo 'refusing to wipe a directory not created by deploy.sh' >&2; exit 3; fi && \
   find . -mindepth 1 -maxdepth 1 ! -name .env ! -name docker-compose.override.yml -exec rm -rf {} +"
 git archive --format=tar "$SHA" | ssh "$DEPLOY_HOST" "tar -x -C '$DEPLOY_DIR'"
 ssh "$DEPLOY_HOST" "cd '$DEPLOY_DIR' && echo '$SHA' > REVISION && test -f .env || { echo 'missing .env on server' >&2; exit 1; }"

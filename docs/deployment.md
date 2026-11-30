@@ -38,12 +38,15 @@ Create `apps/personal-sparring/.env` on the server (see [configuration.md](confi
 ## n8n workflow
 
 1. Import [`n8n_telegram_workflow.example.json`](n8n_telegram_workflow.example.json).
-2. Create the credentials it references (Telegram bot, two Header Auth secrets).
-3. Set the n8n variable `SPARRING_BOT_TOKEN` (used to send messages with inline buttons),
-   or replace the *Send to Telegram* node with your preferred approach.
-4. The outbound webhook uses `responseMode: lastNode`, so the API only marks a message
+2. Create the credentials it references (Telegram bot, two Header Auth secrets). The bot
+   token stays inside the n8n Telegram credential; it never appears in URLs or the repo.
+3. The outbound webhook uses `responseMode: lastNode`, so the API only marks a message
    as delivered after Telegram accepted it.
-5. Activate the workflow. Telegram needs n8n to be reachable over public HTTPS.
+4. Deliveries are deduplicated by `idempotency_key` (workflow static data, 24 h), so an API
+   retry after a slow Telegram call does not send the message twice. Static data only
+   persists for the active (production) workflow.
+5. The API sends at most two inline buttons per message (`Guardar` / `Descartar`).
+6. Activate the workflow. Telegram needs n8n to be reachable over public HTTPS.
 
 ## Continuous deployment
 

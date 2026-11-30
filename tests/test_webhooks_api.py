@@ -153,3 +153,65 @@ def test_callback_endpoint_is_protected_and_accepted(client, notifier):
     response = client.post("/webhook/callback", json=payload, headers=HEADERS)
     assert response.json() == {"status": "accepted"}
     assert notifier.sent[-1].idempotency_key == "reply:99"
+
+
+def test_storage_failure_during_turn_sends_fallback_and_never_logs_text(
+    settings, llm, notifier, monkeypatch, caplog
+):
+    from sqlalchemy.exc import OperationalError
+
+    from personal_sparring.graph.builder import FALLBACK_REPLY
+    from personal_sparring.persistence.repositories import TenantRepository
+
+    original = TenantRepository.add_log
+
+    def failing_add_log(self, role, content, **kwargs):
+        if role == "assistant":
+            raise OperationalError("INSERT ...", ("secret text",), Exception("locked"))
+        return original(self, role, content, **kwargs)
+
+    monkeypatch.setattr(TenantRepository, "add_log", failing_add_log)
+    client = TestClient(
+        create_app(settings, llm=llm, notifier=notifier, checkpointer="memory"),
+        raise_server_exceptions=True,
+    )
+    response = client.post("/webhook/telegram", json=message(), headers=HEADERS)
+    assert response.status_code == 200
+    assert notifier.sent[-1].text == FALLBACK_REPLY
+    assert "secret text" not in caplog.text
+
+
+def test_webhook_schedules_processing_instead_of_running_inline(app, notifier, monkeypatch):
+    scheduled = []
+
+    def record(self, func, *args, **kwargs):
+        scheduled.append(func.__name__)
+
+    monkeypatch.setattr("fastapi.BackgroundTasks.add_task", record)
+    response = TestClient(app).post("/webhook/telegram", json=message(), headers=HEADERS)
+    assert response.json() == {"status": "accepted"}
+    assert scheduled == ["handle_message"]
+    assert notifier.sent == []
+
+
+def test_engine_hides_sql_parameters(app):
+    assert app.state.container.engine.hide_parameters is True
+
+
+def test_checkpoints_do_not_accumulate_across_turns(app, client):
+    from personal_sparring.persistence.repositories import UserDirectory
+
+    client.post("/webhook/telegram", json=message(update_id=1), headers=HEADERS)
+    with db_session(app) as session:
+        user_id = UserDirectory(session).get_by_chat_id(ALLOWED_CHAT).id
+    saver = app.state.container.runner.graph.checkpointer
+    config = {"configurable": {"thread_id": user_id}}
+    after_one = len(list(saver.list(config)))
+    client.post("/webhook/telegram", json=message(update_id=2, text="otra"), headers=HEADERS)
+    client.post("/webhook/telegram", json=message(update_id=3, text="más"), headers=HEADERS)
+    assert len(list(saver.list(config))) == after_one
+
+
+def test_callback_data_limit_is_64_bytes_not_characters(client):
+    payload = {"update_id": 5, "chat_id": ALLOWED_CHAT, "callback_id": "c", "data": "ñ" * 40}
+    assert client.post("/webhook/callback", json=payload, headers=HEADERS).status_code == 422

@@ -77,3 +77,8 @@ def test_whitespace_only_secret_is_rejected():
 def test_chat_ids_must_be_ascii_integers(raw):
     with pytest.raises(ValidationError):
         make(allowed_chat_ids=raw)
+
+
+def test_outbound_timeout_exceeds_n8n_telegram_timeout():
+    # n8n waits up to 10 s for Telegram; the API must wait longer to avoid duplicate sends.
+    assert make().outbound_timeout_seconds > 10

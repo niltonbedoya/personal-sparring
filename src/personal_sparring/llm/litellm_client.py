@@ -13,8 +13,8 @@ import litellm  # noqa: E402
 from personal_sparring.config import Settings
 from personal_sparring.llm.base import LLMError, Message
 
-# Privacy: no LiteLLM telemetry, no verbose debug output that could echo prompts.
-litellm.telemetry = False
+# Privacy: never echo prompts in provider exceptions or debug output.
+litellm.redact_messages_in_exceptions = True
 litellm.suppress_debug_info = True
 
 DEFAULT_MODELS = {

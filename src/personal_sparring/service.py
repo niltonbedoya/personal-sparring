@@ -13,7 +13,7 @@ from sqlmodel import Session
 from personal_sparring.api.schemas import InboundCallback, InboundMessage
 from personal_sparring.config import Settings
 from personal_sparring.domain.models import InboundEvent
-from personal_sparring.graph.builder import GraphRunner
+from personal_sparring.graph.builder import FALLBACK_REPLY, GraphRunner
 from personal_sparring.notifier import Button, DeliveryError, Notifier, OutboundMessage
 from personal_sparring.observability.logging import hash_user_id, log_event
 from personal_sparring.persistence.repositories import TenantRepository, UserDirectory
@@ -75,34 +75,48 @@ class ConversationService:
         from_name: str = "",
         callback_data: str | None = None,
     ) -> None:
-        with self._lock_for(chat_id):
-            with Session(self.engine) as session:
-                user = UserDirectory(session).get_or_create(
-                    chat_id, display_name=from_name, timezone=self.settings.timezone
+        user_id: str | None = None
+        try:
+            with self._lock_for(chat_id):
+                with Session(self.engine) as session:
+                    user = UserDirectory(session).get_or_create(
+                        chat_id, display_name=from_name, timezone=self.settings.timezone
+                    )
+                    user_id = user.id
+                    if text:
+                        TenantRepository(session, user_id).add_log("user", text)
+
+                output = self.runner.run(
+                    user_id=user_id, chat_id=chat_id, text=text, callback_data=callback_data
                 )
-                user_id = user.id
-                if text:
-                    TenantRepository(session, user_id).add_log("user", text)
 
-            output = self.runner.run(
-                user_id=user_id, chat_id=chat_id, text=text, callback_data=callback_data
+                with Session(self.engine) as session:
+                    TenantRepository(session, user_id).add_log("assistant", output.reply)
+            reply = output.reply
+            buttons = [Button(**b) for b in output.buttons] or None
+        except Exception as exc:  # noqa: BLE001 - never lose a turn silently
+            # Only the exception type is logged: messages may embed private text.
+            log_event(
+                logger,
+                "turn.failed",
+                level=logging.ERROR,
+                user=hash_user_id(user_id) if user_id else None,
+                error_type=type(exc).__name__,
             )
-
-            with Session(self.engine) as session:
-                TenantRepository(session, user_id).add_log("assistant", output.reply)
+            reply, buttons = FALLBACK_REPLY, None
 
         self._deliver(
             OutboundMessage(
                 chat_id=chat_id,
-                text=output.reply,
+                text=reply,
                 kind="reply",
                 idempotency_key=f"reply:{update_id}",
-                buttons=[Button(**b) for b in output.buttons] or None,
+                buttons=buttons,
             ),
             user_id=user_id,
         )
 
-    def _deliver(self, message: OutboundMessage, *, user_id: str) -> None:
+    def _deliver(self, message: OutboundMessage, *, user_id: str | None) -> None:
         try:
             self.notifier.send(message)
         except DeliveryError as exc:
@@ -110,6 +124,6 @@ class ConversationService:
                 logger,
                 "reply.delivery_failed",
                 level=logging.ERROR,
-                user=hash_user_id(user_id),
+                user=hash_user_id(user_id) if user_id else None,
                 reason=str(exc),
             )

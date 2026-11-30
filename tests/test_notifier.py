@@ -111,3 +111,9 @@ def test_recording_notifier_keeps_sent_messages():
     notifier = RecordingNotifier()
     notifier.send(OutboundMessage(chat_id=1, text="x", idempotency_key="k"))
     assert [m.text for m in notifier.sent] == ["x"]
+
+
+def test_button_callback_data_is_limited_to_64_utf8_bytes():
+    with pytest.raises(ValueError):
+        Button(text="x", callback_data="ñ" * 40)
+    assert Button(text="x", callback_data="a" * 64).callback_data == "a" * 64

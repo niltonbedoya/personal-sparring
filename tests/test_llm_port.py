@@ -137,3 +137,9 @@ def test_litellm_client_wraps_provider_errors(monkeypatch):
     with pytest.raises(LLMError) as exc:
         client.complete([Message("user", "u")], purpose="x")
     assert "sk-ant-secret-zzz" not in str(exc.value)
+
+
+def test_litellm_redacts_messages_in_exceptions():
+    import litellm
+
+    assert litellm.redact_messages_in_exceptions is True

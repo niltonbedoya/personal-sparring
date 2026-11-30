@@ -6,6 +6,8 @@ services:
     image: personal-sparring:local
     container_name: personal-sparring-api
     restart: unless-stopped
+    # Let in-flight LLM turns finish during redeploys.
+    stop_grace_period: 120s
     env_file: .env
     environment:
       DATABASE_URL: sqlite:////app/data/sparring_local.db

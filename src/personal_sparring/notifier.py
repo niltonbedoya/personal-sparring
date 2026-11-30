@@ -21,9 +21,20 @@ logger = logging.getLogger("personal_sparring.notifier")
 TELEGRAM_TEXT_LIMIT = 4096
 
 
+def check_callback_bytes(value: str) -> str:
+    if len(value.encode("utf-8")) > 64:
+        raise ValueError("callback_data exceeds Telegram's 64-byte limit")
+    return value
+
+
 class Button(BaseModel):
     text: str = Field(min_length=1, max_length=64)
-    callback_data: str = Field(min_length=1, max_length=64)  # Telegram limit: 64 bytes
+    callback_data: str = Field(min_length=1, max_length=64)
+
+    @field_validator("callback_data")
+    @classmethod
+    def _callback_bytes(cls, value: str) -> str:
+        return check_callback_bytes(value)
 
 
 class OutboundMessage(BaseModel):
@@ -31,7 +42,8 @@ class OutboundMessage(BaseModel):
     text: str
     kind: Literal["reply", "reminder", "digest", "system"] = "reply"
     idempotency_key: str = Field(min_length=1, max_length=200)
-    buttons: list[Button] | None = None
+    # The n8n workflow renders up to two inline buttons in a single row.
+    buttons: list[Button] | None = Field(default=None, max_length=2)
 
     @field_validator("text")
     @classmethod

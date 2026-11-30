@@ -80,6 +80,9 @@ class GraphRunner:
         }
         outcome = "ok"
         try:
+            # State is fully reset each turn, so older checkpoints are never needed:
+            # drop them to bound growth and keep raw text out of long-term storage.
+            self.graph.checkpointer.delete_thread(user_id)
             result = self.graph.invoke(fresh, config={"configurable": {"thread_id": user_id}})
             reply = result.get("reply") or FALLBACK_REPLY
             buttons = result.get("buttons") or []

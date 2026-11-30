@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from personal_sparring.notifier import check_callback_bytes
 
 
 class InboundMessage(BaseModel):
@@ -23,6 +25,11 @@ class InboundCallback(BaseModel):
     callback_id: str = Field(min_length=1, max_length=128)
     data: str = Field(min_length=1, max_length=64)
     message_id: int | None = None
+
+    @field_validator("data")
+    @classmethod
+    def _data_bytes(cls, value: str) -> str:
+        return check_callback_bytes(value)
 
 
 class Accepted(BaseModel):

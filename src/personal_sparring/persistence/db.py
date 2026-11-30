@@ -17,7 +17,8 @@ def make_engine(database_url: str) -> Engine:
         db_path = database_url.split("///", 1)[-1]
         if db_path and db_path != ":memory:":
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    engine = create_engine(database_url, connect_args=connect_args)
+    # hide_parameters: SQL errors must never carry user text into logs.
+    engine = create_engine(database_url, connect_args=connect_args, hide_parameters=True)
 
     if database_url.startswith("sqlite"):
 

@@ -20,7 +20,7 @@ Secrets have no defaults: the app refuses to start without them.
 | `OLLAMA_BASE_URL` | no | `http://localhost:11434` | Local Ollama endpoint. |
 | `N8N_OUTBOUND_WEBHOOK_URL` | for delivery | — | n8n webhook that sends messages to Telegram. |
 | `N8N_OUTBOUND_SECRET` | for delivery | — | Secret sent as `X-Webhook-Secret` to n8n. |
-| `OUTBOUND_TIMEOUT_SECONDS` | no | `10` | Timeout for outbound calls. |
+| `OUTBOUND_TIMEOUT_SECONDS` | no | `30` | Timeout for outbound calls (keep above n8n's Telegram timeout). |
 | `TIMEZONE` | no | `Europe/Madrid` | IANA timezone for reminders and the weekly digest. |
 | `WEEKLY_DIGEST_CRON` | no | `0 19 * * sun` | Crontab (minute hour day month weekday) in `TIMEZONE`. |
 | `REMINDER_POLL_SECONDS` | no | `30` | How often due reminders are checked (>= 5). |
