@@ -10,7 +10,7 @@ and talks to you through Telegram via n8n.
 
 ```powershell
 uv sync
-Copy-Item .env.example .env   # then fill in your own values
+# create .env from docs/configuration.md
 uv run pytest
 ```
 
