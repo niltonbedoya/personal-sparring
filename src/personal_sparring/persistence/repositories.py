@@ -26,6 +26,7 @@ from personal_sparring.domain.models import (
     ChronicleProposal,
     ConversationLog,
     ConversationState,
+    DigestRun,
     FrontWeight,
     ProposalStatus,
     Reminder,
@@ -477,6 +478,25 @@ class TenantRepository:
             "last_error": error,
         }
         return self._transition(reminder_id, attempts, values)
+
+    # ------------------------------------------------------------ weekly digest
+    def has_digest(self, period_key: str) -> bool:
+        stmt = select(DigestRun.id).where(
+            DigestRun.user_id == self.user_id, DigestRun.period_key == period_key
+        )
+        return self.session.exec(stmt).first() is not None
+
+    def record_digest(self, period_key: str, *, sent_at: datetime) -> bool:
+        """Record a delivered digest; False when the period was already recorded."""
+        self.session.add(
+            DigestRun(user_id=self.user_id, period_key=period_key, sent_at=ensure_utc(sent_at))
+        )
+        try:
+            self._commit()
+        except IntegrityError:
+            self.session.rollback()
+            return False
+        return True
 
     def save_reminder(self, reminder: Reminder) -> Reminder:
         if reminder.user_id != self.user_id:

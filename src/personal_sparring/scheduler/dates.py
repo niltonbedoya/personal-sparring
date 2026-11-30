@@ -64,3 +64,10 @@ def format_local(value: datetime, zone: ZoneInfo, *, now: datetime | None = None
     """ "domingo 6 de diciembre a las 18:00" for an aware datetime, in `zone`."""
     local = value.astimezone(zone)
     return f"{format_local_date(local.date(), now=now, zone=zone)} a las {local:%H:%M}"
+
+
+def iso_week_key(now: datetime, zone: ZoneInfo) -> str:
+    """ISO week of `now` in `zone`, e.g. "2026-W53" (the ISO year can differ from the
+    calendar year around New Year)."""
+    year, week, _ = now.astimezone(zone).isocalendar()
+    return f"{year}-W{week:02d}"
