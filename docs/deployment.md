@@ -55,14 +55,32 @@ Telegram delivers updates to the Telegram Trigger node through a public HTTPS we
 n8n is private (for example only on a Tailscale tailnet), expose **only the webhook paths**,
 never the editor:
 
-- **Cloudflare Tunnel**: add an ingress rule before the catch-all, then point a DNS record
-  at the tunnel and set n8n's `WEBHOOK_URL` to that hostname:
+- **Dedicated Cloudflare Tunnel (recommended when other apps share a tunnel)**: a separate
+  tunnel and a `cloudflared` container on n8n's Docker network, so the existing tunnel and its
+  apps are never edited or restarted:
+
+  ```bash
+  cloudflared tunnel create n8n-hooks
+  # If ~/.cloudflared/config.yml pins another tunnel, the CLI uses THAT one: pass an empty
+  # config and the new tunnel's UUID explicitly.
+  cloudflared tunnel --config /dev/null route dns --overwrite-dns <new-tunnel-uuid> hooks.example.com
+  ```
 
   ```yaml
-  - hostname: hooks.example.com
-    path: ^/webhook/
-    service: http://localhost:5678
+  # config.yml mounted into cloudflare/cloudflared (network: n8n's Docker network)
+  tunnel: <new-tunnel-uuid>
+  credentials-file: /etc/cloudflared/credentials.json
+  ingress:
+    - hostname: hooks.example.com
+      path: ^/webhook/
+      service: http://n8n:5678
+    - service: http_status:404
   ```
+
+  Then set n8n's webhook base URL (`N8N_WEBHOOK_URL` in recent n8n versions, `WEBHOOK_URL`
+  in older ones) to `https://hooks.example.com/` and recreate n8n (`--pull never` avoids an
+  unplanned image upgrade). Check: `/webhook/<anything>` answers n8n's JSON 404, while `/`,
+  `/rest/…` and `/webhook-test/…` answer an empty 404.
 
 - **Tailscale Funnel**: publish only the webhook path, e.g.
   `tailscale funnel --bg --set-path /webhook/ http://127.0.0.1:5678/webhook/`, and set n8n's
