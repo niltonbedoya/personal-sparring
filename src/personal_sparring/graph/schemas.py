@@ -65,7 +65,8 @@ class ReminderExtraction(BaseModel):
     due_local: str | None = None  # "YYYY-MM-DDTHH:MM" local, "YYYY-MM-DD" or null
     has_time: bool = False
     notify_local: str | None = None
-    notify_offset_minutes: int | None = None
+    # At most one week before the event: larger values are invalid output.
+    notify_offset_minutes: int | None = Field(default=None, ge=0, le=10080)
 
 
 class AuditVerdict(BaseModel):

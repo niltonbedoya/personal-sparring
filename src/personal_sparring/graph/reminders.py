@@ -16,7 +16,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from personal_sparring.domain.models import Reminder, ReminderStatus
-from personal_sparring.graph import replies
+from personal_sparring.graph import audit, replies
 from personal_sparring.graph.context import build_reminder_context, truncate
 from personal_sparring.graph.prompts import REMINDER_SYSTEM_PROMPT, neutralize_tags
 from personal_sparring.graph.routing import normalize_word, structured_or_none
@@ -56,7 +56,10 @@ class Plan:
 
 
 def clean_task(task: str) -> str:
-    return truncate(" ".join(neutralize_tags(task).split()), TASK_MAX_CHARS)
+    """The task as stored and echoed, or "" when unusable: fence tags are neutralized and
+    a task that quotes the system prompts (unaudited LLM output) is refused."""
+    cleaned = truncate(" ".join(neutralize_tags(task).split()), TASK_MAX_CHARS)
+    return "" if audit.has_leakage(cleaned) else cleaned
 
 
 def _parse_local(value: str, zone: ZoneInfo) -> datetime:
@@ -76,7 +79,8 @@ def plan(
     now: datetime,
     known_day: date | None = None,
 ) -> Plan:
-    """Deterministic validation of an extraction (raises `InvalidExtraction`)."""
+    """Deterministic validation of an extraction (raises `InvalidExtraction`, or
+    `OverflowError` for dates that do not fit in the user's timezone)."""
     raw_due = (extraction.due_local or "").strip()
     if not raw_due:
         return Plan("ask_time", day=known_day) if known_day else Plan("ask_date")
@@ -141,7 +145,7 @@ class ReminderFlow:
             zone = self._zone(repo)
             try:
                 result = plan(extraction, zone=zone, now=self.now)
-            except InvalidExtraction:
+            except (InvalidExtraction, OverflowError):
                 return replies.REMINDER_REPHRASE_REPLY
             if result.kind == "past":
                 return replies.REMINDER_PAST.format(when=result.when, task=task)
@@ -183,7 +187,7 @@ class ReminderFlow:
             return replies.REMINDER_REPHRASE_REPLY
         try:
             result = plan(extraction, zone=zone, now=self.now, known_day=known_day)
-        except InvalidExtraction:
+        except (InvalidExtraction, OverflowError):
             return replies.REMINDER_REPHRASE_REPLY
         with self.session_factory() as session:
             repo = TenantRepository(session, self.user_id)
