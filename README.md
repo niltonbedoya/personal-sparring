@@ -1,27 +1,131 @@
-# personal-sparring
+<div align="center">
 
-Local-First cognitive sparring partner and decision mentor. A multi-agent LangGraph core
-that keeps your profile, active fronts, chronicle and reminders in a local SQLite database,
-and talks to you through Telegram via n8n.
+# 🥊 personal-sparring
 
-> Status: under construction. See [`CLAUDE.md`](./CLAUDE.md) for architecture and rules.
+**Your Local-First cognitive sparring partner and decision mentor.**
+A multi-agent AI that challenges your decisions against your *real* workload, biases and history,
+without flattering you.
 
-## Quick start (development)
+[![CI](https://github.com/niltonbedoya/personal-sparring/actions/workflows/ci.yml/badge.svg)](https://github.com/niltonbedoya/personal-sparring/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.12+-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![LangGraph](https://img.shields.io/badge/LangGraph-1C3C3C?logo=langchain&logoColor=white)
+![Pydantic](https://img.shields.io/badge/Pydantic_v2-E92063?logo=pydantic&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
+<br>
+![n8n](https://img.shields.io/badge/n8n-EA4B71?logo=n8n&logoColor=white)
+![Telegram](https://img.shields.io/badge/Telegram-26A5E4?logo=telegram&logoColor=white)
+![Anthropic](https://img.shields.io/badge/Claude_(default)-191919?logo=anthropic&logoColor=white)
+![LiteLLM](https://img.shields.io/badge/LiteLLM-multi--provider-6E56CF)
+![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
+![uv](https://img.shields.io/badge/uv-DE5FE9?logo=uv&logoColor=white)
+![pytest](https://img.shields.io/badge/pytest-TDD-0A9EDC?logo=pytest&logoColor=white)
+![Ruff](https://img.shields.io/badge/Ruff-D7FF64?logo=ruff&logoColor=black)
+
+</div>
+
+---
+
+## ✨ What it does
+
+| | Feature | Status |
+|---|---|---|
+| 🧭 | **Case A — work, business, time and load decisions.** Cold distillation, load and bias check against your real active fronts, 3 filter questions, smallest reversible next step. | 🚧 Phase 4 |
+| 🤝 | **Case B — personal conflicts.** Separates facts from interpretation, detects your habitual response bias, proposes a calm and firm boundary. | 🚧 Phase 4 |
+| 📓 | **Evolving chronicle.** Drafts key decisions and people dynamics; **nothing is saved without your explicit `Guardar`**. | 🚧 Phase 5 |
+| ⏰ | **Reminders that never fail silently.** "Recuérdame X el martes a las 10" → stored locally, retried, caught up after downtime. | 🚧 Phase 6 |
+| 📊 | **Weekly digest** of active fronts and pending decisions. | 🚧 Phase 6 |
+| 🧑‍💼 | **Progressive onboarding** or import of your own Markdown profile. | ✅ import / 🚧 interview |
+| 🔐 | **Security first:** webhook secret, chat whitelist, tenant isolation, prompt-injection fencing, sanitized logs. | ✅ |
+| ⚡ | **Async webhooks:** n8n gets `200` instantly; replies are pushed back, with retries and idempotency. | ✅ |
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    TG[📱 Telegram] <--> N8N[n8n<br/>connector only]
+    N8N -- "POST /webhook/*<br/>X-Webhook-Secret" --> API[FastAPI<br/>auth + whitelist]
+    API --> G
+
+    subgraph G[LangGraph StateGraph]
+        O[orquestador] --> L[laboral<br/>Case A]
+        O --> P[personal<br/>Case B + onboarding]
+        O --> M[memoria<br/>profile + chronicle]
+        O --> R[reminder]
+        L --> A[auditor]
+        P --> A
+        M --> A
+        R --> A
+    end
+
+    G <--> DB[(SQLite<br/>local)]
+    G <-. minimal context .-> LLM[☁️ LLM<br/>Claude / Gemini / OpenAI /<br/>OpenRouter / Ollama]
+    SCH[APScheduler] --> DB
+    API -- reply / reminders / digest --> N8N
+```
+
+### 🔒 What stays local, what goes to the cloud
+
+| 🏠 Local (source of truth) | ☁️ Cloud (processing only) |
+|---|---|
+| SQLite: profile, fronts, chronicle, reminders, conversation history | LLM reasoning with **minimal per-case context** (never the full profile) |
+| Checkpoints, logs, secrets | Telegram (messages transit its servers) |
+| Deterministic routing, reminder engine, weekly digest, structural audit | n8n public endpoint |
+
+Run `LLM_PROVIDER=ollama` for a 100% local setup.
+
+## 🚀 Quick start
 
 ```powershell
+git clone https://github.com/niltonbedoya/personal-sparring.git
+cd personal-sparring
 uv sync
-# create .env from docs/configuration.md
 uv run pytest
 ```
 
-## Privacy
+1. Create `.env` following [`docs/configuration.md`](docs/configuration.md).
+2. Run it: `docker compose up -d --build` (see [`docs/deployment.md`](docs/deployment.md) for n8n + Telegram).
+3. (Optional) Fill in [`docs/perfil_ejemplo.template.md`](docs/perfil_ejemplo.template.md), save it under `docs/private/` and import it:
+   ```powershell
+   uv run python scripts/import_markdown_profile.py --file docs/private/my_profile.md --chat-id <your_chat_id>
+   ```
 
-Your data stays in `data/` (SQLite) on your machine. Only the minimum context needed for
-each turn is sent to the configured LLM provider. Personal profiles live in `docs/private/`,
-which is ignored by Git. Use [`docs/perfil_ejemplo.template.md`](docs/perfil_ejemplo.template.md)
-as a starting point and import it with `scripts/import_markdown_profile.py`.
+## 🗂️ Project structure
 
-## Disclaimer
+```
+src/personal_sparring/
+├── api/            # FastAPI app, webhook schemas & security
+├── graph/          # LangGraph StateGraph, prompts (prompt-injection fencing)
+├── llm/            # provider-agnostic LLM port + LiteLLM adapter
+├── domain/         # SQLModel tables, enums, clock
+├── persistence/    # tenant-scoped repositories (always filtered by user_id)
+├── observability/  # structured, sanitized JSON logs
+├── notifier.py     # authenticated outbound delivery to n8n
+├── service.py      # application layer: webhook -> graph -> reply
+└── profile_import.py
+scripts/            # profile importer CLI, CD deploy script
+tests/              # pytest — synthetic personas only, no network
+docs/               # configuration, profile template (docs/private/ is git-ignored)
+```
 
-This is an AI system. It is a thinking aid, not professional advice. Use it under your own
-responsibility.
+## 🗺️ Roadmap
+
+- [x] **Phase 0** — Governance, privacy rules
+- [x] **Phase 1** — Settings, SQLite models, tenant isolation, webhook security, sanitized logs, profile importer, CI
+- [x] **Phase 2** — Walking skeleton: async webhooks, LLM port, n8n notifier, Docker, n8n workflow, CD
+- [ ] **Phase 3** — Orchestrator & routing
+- [ ] **Phase 4** — Case A / Case B specialists + auditor
+- [ ] **Phase 5** — Memory & chronicle confirmation
+- [ ] **Phase 6** — Reminders engine & weekly digest
+- [ ] **Phase 7** — Deployment & real-usage test
+
+## 🧪 Engineering method
+
+**SDD → TDD → ODD → RDD**: specs first, strict red-green-refactor for every rule, structured
+observability per node, and a review at the end of every phase. Rules for coding agents live in
+[`CLAUDE.md`](CLAUDE.md).
+
+## ⚠️ Disclaimer
+
+This is an AI system: a thinking aid, not professional, medical, legal or psychological advice.
+Use it under your own responsibility.
