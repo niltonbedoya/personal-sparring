@@ -1,0 +1,162 @@
+{
+  "name": "personal-sparring ⇄ Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": ["message", "callback_query"],
+        "additionalFields": {}
+      },
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [0, 300],
+      "webhookId": "personal-sparring-telegram-trigger",
+      "credentials": {
+        "telegramApi": { "id": "REPLACE_ME", "name": "Telegram personal-sparring bot" }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            { "value1": "={{ !!$json.callback_query }}", "value2": true }
+          ]
+        }
+      },
+      "name": "Is button press?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            { "value1": "={{ !!($json.message && $json.message.text) }}", "value2": true }
+          ]
+        }
+      },
+      "name": "Has text?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [480, 420]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://personal-sparring-api:8000/webhook/telegram",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ update_id: $json.update_id, chat_id: $json.message.chat.id, text: $json.message.text, message_id: $json.message.message_id, from_name: $json.message.from.first_name }) }}",
+        "options": { "timeout": 10000 }
+      },
+      "name": "Forward message to API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, 400],
+      "credentials": {
+        "httpHeaderAuth": { "id": "REPLACE_ME", "name": "personal-sparring inbound secret" }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://personal-sparring-api:8000/webhook/callback",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ update_id: $json.update_id, chat_id: $json.callback_query.message.chat.id, callback_id: $json.callback_query.id, data: $json.callback_query.data, message_id: $json.callback_query.message.message_id }) }}",
+        "options": { "timeout": 10000 }
+      },
+      "name": "Forward button to API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 180],
+      "credentials": {
+        "httpHeaderAuth": { "id": "REPLACE_ME", "name": "personal-sparring inbound secret" }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "callback",
+        "queryId": "={{ $('Telegram Trigger').item.json.callback_query.id }}",
+        "additionalFields": {}
+      },
+      "name": "Answer button press",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [720, 180],
+      "credentials": {
+        "telegramApi": { "id": "REPLACE_ME", "name": "Telegram personal-sparring bot" }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sparring-outbound",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "name": "Outbound from API",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 700],
+      "webhookId": "personal-sparring-outbound",
+      "credentials": {
+        "httpHeaderAuth": { "id": "REPLACE_ME", "name": "personal-sparring outbound secret" }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body;\nconst payload = { chat_id: body.chat_id, text: body.text };\nif (Array.isArray(body.buttons) && body.buttons.length) {\n  payload.reply_markup = { inline_keyboard: [body.buttons.map(b => ({ text: b.text, callback_data: b.callback_data }))] };\n}\nreturn [{ json: payload }];"
+      },
+      "name": "Build Telegram payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 700]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $vars.SPARRING_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": { "timeout": 10000 }
+      },
+      "name": "Send to Telegram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 700]
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [[{ "node": "Is button press?", "type": "main", "index": 0 }]]
+    },
+    "Is button press?": {
+      "main": [
+        [{ "node": "Forward button to API", "type": "main", "index": 0 }],
+        [{ "node": "Has text?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Has text?": {
+      "main": [[{ "node": "Forward message to API", "type": "main", "index": 0 }], []]
+    },
+    "Forward button to API": {
+      "main": [[{ "node": "Answer button press", "type": "main", "index": 0 }]]
+    },
+    "Outbound from API": {
+      "main": [[{ "node": "Build Telegram payload", "type": "main", "index": 0 }]]
+    },
+    "Build Telegram payload": {
+      "main": [[{ "node": "Send to Telegram", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": false
+}

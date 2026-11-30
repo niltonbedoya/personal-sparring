@@ -244,3 +244,15 @@ def test_failed_replace_import_rolls_back_everything(session, parsed_es, monkeyp
     repo = TenantRepository(session, user_id)
     assert len(repo.list_fronts()) == 4
     assert len(repo.list_chronicle()) == 3
+
+
+def test_cli_reads_profile_from_stdin(tmp_path, capsys, monkeypatch):
+    import io
+
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(FIXTURE.read_bytes()), "utf-8"))
+    db_url = f"sqlite:///{(tmp_path / 'stdin.db').as_posix()}"
+    code = import_markdown_profile.main(
+        ["--file", "-", "--chat-id", "12", "--database-url", db_url]
+    )
+    assert code == 0
+    assert "fronts=4" in capsys.readouterr().out
