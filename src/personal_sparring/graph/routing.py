@@ -182,7 +182,12 @@ class _ProviderCallTracker:
 
 
 def structured_or_none[T: BaseModel](
-    llm: LLMClient, messages: Sequence[Message], schema: type[T], *, purpose: str
+    llm: LLMClient,
+    messages: Sequence[Message],
+    schema: type[T],
+    *,
+    purpose: str,
+    attempts: int = 2,
 ) -> T | None:
     """`complete_structured`, but None when the model answered with unusable output.
 
@@ -191,11 +196,11 @@ def structured_or_none[T: BaseModel](
     """
     tracker = _ProviderCallTracker(llm)
     try:
-        return complete_structured(tracker, messages, schema, purpose=purpose)
+        return complete_structured(tracker, messages, schema, purpose=purpose, attempts=attempts)
     except LLMError:
         if tracker.provider_failed:
             raise
-        return None  # invalid structured output after the repair attempt
+        return None  # invalid structured output (after any repair attempt)
 
 
 def classify_intent(llm: LLMClient, text: str) -> IntentClassification | None:

@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable
 from functools import wraps
 
-from personal_sparring.domain.models import ConversationState, ReminderStatus
+from personal_sparring.domain.models import ConversationState, FrontWeight, ReminderStatus
 from personal_sparring.graph import audit, onboarding, replies
 from personal_sparring.graph.context import (
     CaseContext,
@@ -27,9 +27,8 @@ from personal_sparring.graph.prompts import (
     CASE_B_SYSTEM_PROMPT,
     LABORAL_SYSTEM_PROMPT,
     PERSONAL_SYSTEM_PROMPT,
+    fence_audit_notes,
     fence_candidate_reply,
-    fence_user_context,
-    fence_user_input,
 )
 from personal_sparring.graph.routing import (
     Action,
@@ -41,7 +40,7 @@ from personal_sparring.graph.routing import (
 )
 from personal_sparring.graph.schemas import AuditVerdict, CaseAResponse, CaseBResponse
 from personal_sparring.graph.state import GraphDeps, TurnState
-from personal_sparring.llm.base import LLMError, Message, complete_structured
+from personal_sparring.llm.base import LLMError, Message
 from personal_sparring.observability.logging import hash_user_id, log_event
 from personal_sparring.persistence.repositories import TenantRepository
 
@@ -87,11 +86,15 @@ def instrumented(name: str, fn: NodeFn) -> NodeFn:
 
 
 def with_audit_feedback(messages: list[Message], reasons: list[str]) -> list[Message]:
-    """On a retry, insert the auditor's notes right before the fenced current message."""
+    """On a retry, insert the auditor's notes right before the fenced current message.
+
+    The notes may echo untrusted text (the auditor saw the user's message), so they
+    travel fenced in `<audit_notes>` and the system prompt treats them as data.
+    """
     if not reasons:
         return messages
     notes = "\n".join(f"- {reason}" for reason in reasons)
-    note = Message("user", f"{AUDIT_FEEDBACK_HEADER}\n{notes}")
+    note = Message("user", f"{AUDIT_FEEDBACK_HEADER}\n{fence_audit_notes(notes)}")
     return [*messages[:-1], note, messages[-1]]
 
 
@@ -216,20 +219,29 @@ class Nodes:
         attempt = max(state.get("attempt", 1), 1)
         with self.deps.session_factory() as session:
             repo = TenantRepository(session, state["user_id"])
-            front_names = [front.name for front in repo.list_fronts()]
+            fronts = repo.list_fronts()
             build = build_laboral_context if kind == CASE_A else build_personal_context
             context = build(repo, current_text=text)
 
         codes = audit.deterministic_checks(
-            kind=kind, structured=state.get("structured"), reply=reply, front_names=front_names
+            kind=kind,
+            structured=state.get("structured"),
+            reply=reply,
+            front_names=[front.name for front in fronts],
+            active_front_names=[f.name for f in fronts if f.weight != FrontWeight.RELEASED],
         )
         llm_reasons: list[str] = []
         degraded = False
         if not codes:
-            verdict = self._llm_verdict(context, text, reply)
-            if verdict is None:
-                degraded = True  # deterministic result only
-            elif verdict.verdict == REJECTED:
+            try:
+                verdict = self._llm_verdict(context, text, reply)
+            except LLMError:
+                # Provider down: deterministic result only, and no further calls this
+                # turn (the draft already passed the deterministic checks).
+                verdict, degraded = None, True
+            if verdict is None and not degraded:
+                codes = [audit.AUDIT_UNPARSEABLE]  # fail closed, never approve blind
+            elif verdict is not None and verdict.verdict == REJECTED:
                 codes, llm_reasons = [audit.LLM_REJECTED], verdict.reasons
 
         approved = not codes
@@ -259,15 +271,16 @@ class Nodes:
         return {**update, "reply": replies.AUDIT_FALLBACK_REPLY, "needs_audit": False}
 
     def _llm_verdict(self, context: CaseContext, text: str, reply: str) -> AuditVerdict | None:
-        """Tone, grounding and injection obedience. Only the case whitelist data, the
-        current message and the draft are sent (no history), each fenced as untrusted."""
+        """Tone, grounding and injection obedience.
+
+        The auditor sees exactly what the specialist saw (case whitelist data and the
+        same fenced history, so follow-ups are grounded), plus the fenced draft. One call,
+        no repair: None means an unusable verdict; provider failures raise `LLMError`.
+        """
         messages = [
-            Message("system", AUDITOR_SYSTEM_PROMPT),
-            Message("user", fence_user_context(context.render_data())),
-            Message("user", fence_user_input(text)),
+            *context.to_messages(AUDITOR_SYSTEM_PROMPT, text),
             Message("user", fence_candidate_reply(reply)),
         ]
-        try:
-            return complete_structured(self.deps.llm, messages, AuditVerdict, purpose="auditor")
-        except LLMError:
-            return None  # provider down, offline or unusable verdict: degraded mode
+        return structured_or_none(
+            self.deps.llm, messages, AuditVerdict, purpose="auditor", attempts=1
+        )

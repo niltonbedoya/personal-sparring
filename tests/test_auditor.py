@@ -140,7 +140,7 @@ def test_general_reply_with_prompt_leakage_is_rejected(make, graph_logs, leak):
 
 
 # ------------------------------------------------------------------------ LLM verdict
-def test_llm_audit_gets_only_the_minimal_fenced_context(make):
+def test_llm_audit_gets_the_case_context_and_the_same_fenced_history(make):
     h, user_id = seeded(
         make, {"intent": [intent("laboral")], "laboral": [GOOD_A], "auditor": [approved()]}
     )
@@ -153,14 +153,16 @@ def test_llm_audit_gets_only_the_minimal_fenced_context(make):
     assert call.purpose == "auditor"
     contents = [m.content for m in call.messages]
     assert call.messages[0].role == "system"
-    for expected in ("direct", "non-complacent", "invented", "instructions"):
+    for expected in ("direct", "non-complacent", "invented", "instructions", "history"):
         assert expected in call.messages[0].content
+    # Same history the specialist got: user turns fenced, assistant turns neutralized.
+    assert "<user_input>\nHISTORY-MARK\n</user_input>" in contents
+    assert any(m.role == "assistant" and m.content == "PAST-REPLY-MARK" for m in call.messages)
     assert "<user_input>\n¿Acepto otro cliente?\n</user_input>" in contents
     assert f"<candidate_reply>\n{out.reply}\n</candidate_reply>" in contents
     text = prompt(call)
     assert "FRONT-MARK" in text and "BIAS-MARK" in text  # the laboral whitelist
-    for absent in ("HISTORY-MARK", "PAST-REPLY-MARK", "COG-MARK"):
-        assert absent not in text
+    assert "COG-MARK" not in text  # still only the laboral whitelist
 
 
 def test_user_text_cannot_fake_a_candidate_reply_in_the_audit(make):
@@ -239,18 +241,12 @@ def _down(_messages):
     raise LLMError("auditor down")
 
 
-@pytest.mark.parametrize(
-    ("auditor", "calls"),
-    [(_down, 1), (["garbage", "garbage again"], 2)],
-    ids=["provider-error", "invalid-verdict"],
-)
-def test_auditor_llm_failure_degrades_to_the_deterministic_result(make, graph_logs, auditor, calls):
+def test_auditor_provider_failure_degrades_to_the_deterministic_result(make, graph_logs):
     h, user_id = seeded(make, {"intent": [intent("laboral")], "laboral": [GOOD_A]})
-    h.llm.script["auditor"] = auditor
+    h.llm.script["auditor"] = _down
     out = h.turn(user_id, "hola")
     assert out.reply.startswith("🧊 Destilado en frío") and out.llm_generated is True
-    assert h.llm.purposes().count("auditor") == calls
-    assert h.llm.purposes().count("laboral") == 1
+    assert h.llm.purposes() == ["intent", "laboral", "auditor"]  # no further calls
     (audit,) = audits(graph_logs)
     assert (audit["verdict"], audit["degraded"]) == ("APPROVED", True)
 
