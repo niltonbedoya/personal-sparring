@@ -57,10 +57,14 @@ class LiteLLMClient:
         kwargs: dict[str, object] = {
             "model": self.model,
             "messages": [{"role": m.role, "content": m.content} for m in messages],
-            "temperature": self._temperature,
             "timeout": self._timeout,
             "num_retries": 2,
         }
+        if self._temperature is not None:
+            kwargs["temperature"] = self._temperature
+            # A model that does not support the value (or the parameter) ignores it
+            # instead of failing every call.
+            kwargs["drop_params"] = True
         if self._api_key:
             kwargs["api_key"] = self._api_key
         if self._api_base:

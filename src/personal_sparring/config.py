@@ -37,7 +37,8 @@ class Settings(BaseSettings):
     # --- LLM ---
     llm_provider: LLMProvider = "anthropic"
     llm_model: str | None = None
-    llm_temperature: float = Field(default=0.3, ge=0, le=1)
+    # None: the model's own default (some models, e.g. claude-sonnet-5-5, only accept 1).
+    llm_temperature: float | None = Field(default=None, ge=0, le=1)
     llm_timeout_seconds: float = Field(default=60, gt=0)
     anthropic_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None

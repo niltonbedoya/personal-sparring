@@ -11,7 +11,7 @@ Secrets have no defaults: the app refuses to start without them.
 | `CHECKPOINT_DB_PATH` | no | `data/checkpoints.db` | LangGraph SQLite checkpointer file. |
 | `LLM_PROVIDER` | no | `anthropic` | `anthropic`, `gemini`, `openrouter`, `openai`, `ollama`, or `fake` (offline). |
 | `LLM_MODEL` | no | provider default | Explicit LiteLLM model name. |
-| `LLM_TEMPERATURE` | no | `0.3` | Sampling temperature. |
+| `LLM_TEMPERATURE` | no | model default | Sampling temperature (0–1). Unset sends none; a value the model does not support is dropped (e.g. `claude-sonnet-5-5` only accepts 1). |
 | `LLM_TIMEOUT_SECONDS` | no | `60` | Per-call timeout. |
 | `ANTHROPIC_API_KEY` | per provider | — | Anthropic key. |
 | `GEMINI_API_KEY` | per provider | — | Google Gemini key. |
