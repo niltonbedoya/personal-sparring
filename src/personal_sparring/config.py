@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     whisper_cpu_threads: int = Field(default=4, ge=1)
     voice_max_seconds: int = Field(default=300, gt=0)
     voice_max_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
+    # Voice notes waiting or being transcribed; more get a "busy" reply right away.
+    voice_max_pending: int = Field(default=3, ge=1)
 
     # --- Scheduling / locale ---
     timezone: str = "Europe/Madrid"

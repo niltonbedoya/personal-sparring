@@ -196,6 +196,8 @@ def create_app(
             background.add_task(service.reject_voice, payload, reason="duration")
         elif form.over_limit:
             background.add_task(service.reject_voice, payload, reason="size")
+        elif not service.reserve_voice_slot():
+            background.add_task(service.reject_voice_busy, payload)
         else:
             # Sync task: runs in the threadpool, off the event loop.
             background.add_task(service.handle_voice, payload, form.audio)

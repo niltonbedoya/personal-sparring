@@ -23,6 +23,7 @@ from personal_sparring.domain.models import ConversationState, InboundEvent
 from personal_sparring.graph.builder import FALLBACK_REPLY, GraphRunner
 from personal_sparring.graph.replies import (
     UNSUPPORTED_MESSAGE_REPLY,
+    VOICE_BUSY_REPLY,
     VOICE_NOT_UNDERSTOOD_REPLY,
     VOICE_UNAVAILABLE_REPLY,
     voice_echo,
@@ -33,6 +34,7 @@ from personal_sparring.notifier import Button, DeliveryError, Notifier, Outbound
 from personal_sparring.observability.logging import hash_user_id, log_event
 from personal_sparring.persistence.repositories import TenantRepository, UserDirectory
 from personal_sparring.stt.base import (
+    AudioTooLongError,
     Transcriber,
     TranscriptionUnavailableError,
     UnavailableTranscriber,
@@ -58,12 +60,29 @@ class ConversationService:
         self.notifier = notifier
         self.settings = settings
         self.transcriber = transcriber or UnavailableTranscriber()
-        self._locks: defaultdict[int, threading.Lock] = defaultdict(threading.Lock)
+        # Re-entrant: a voice turn holds its chat's lock from transcription to delivery.
+        self._locks: defaultdict[int, threading.RLock] = defaultdict(threading.RLock)
         self._locks_guard = threading.Lock()
+        self._voice_pending = 0
+        self._voice_guard = threading.Lock()
 
-    def _lock_for(self, chat_id: int) -> threading.Lock:
+    def _lock_for(self, chat_id: int) -> threading.RLock:
         with self._locks_guard:
             return self._locks[chat_id]
+
+    # ------------------------------------------------------------ voice queue
+    def reserve_voice_slot(self) -> bool:
+        """Claim one of `VOICE_MAX_PENDING` slots (waiting or transcribing). False when
+        full: the caller answers "busy" instead of parking another worker thread."""
+        with self._voice_guard:
+            if self._voice_pending >= self.settings.voice_max_pending:
+                return False
+            self._voice_pending += 1
+            return True
+
+    def _release_voice_slot(self) -> None:
+        with self._voice_guard:
+            self._voice_pending -= 1
 
     # ------------------------------------------------------------ idempotency
     def register_inbound(self, update_id: int, chat_id: int, kind: str) -> bool:
@@ -98,8 +117,23 @@ class ConversationService:
     def handle_voice(self, payload: InboundVoice, audio: bytes) -> None:
         """S2: transcribe locally, then run the transcript through the text turn.
 
+        Needs a slot from `reserve_voice_slot` (released here). The chat's turn lock is held
+        from transcription to delivery, so a text sent after the note is answered after it.
         The audio only lives in memory for this call; logs carry sizes and timings only.
         """
+        try:
+            with self._lock_for(payload.chat_id):
+                self._voice_turn(payload, audio)
+        finally:
+            self._release_voice_slot()
+
+    def reject_voice_busy(self, payload: InboundVoice) -> None:
+        log_event(logger, "voice.rejected", reason="busy", duration_s=payload.duration)
+        self._deliver_fixed(
+            payload.chat_id, payload.update_id, VOICE_BUSY_REPLY, input_mode="voice"
+        )
+
+    def _voice_turn(self, payload: InboundVoice, audio: bytes) -> None:
         started = time.perf_counter()
         outcome, transcript = "ok", ""
         try:
@@ -108,6 +142,8 @@ class ConversationService:
                 outcome = "empty"
         except TranscriptionUnavailableError:
             outcome = "unavailable"
+        except AudioTooLongError:
+            outcome = "too_long"
         except Exception:  # noqa: BLE001 - corrupt audio or engine crash: never silent
             outcome = "failed"
         log_event(
@@ -121,8 +157,10 @@ class ConversationService:
             outcome=outcome,
         )
         if outcome != "ok":
-            unavailable = outcome == "unavailable"
-            reply = VOICE_UNAVAILABLE_REPLY if unavailable else VOICE_NOT_UNDERSTOOD_REPLY
+            reply = {
+                "unavailable": VOICE_UNAVAILABLE_REPLY,
+                "too_long": voice_too_long_reply(self.settings.voice_max_seconds),
+            }.get(outcome, VOICE_NOT_UNDERSTOOD_REPLY)
             self._deliver_fixed(payload.chat_id, payload.update_id, reply, input_mode="voice")
             return
         self._turn(

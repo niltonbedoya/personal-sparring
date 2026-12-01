@@ -16,4 +16,5 @@ def build_transcriber(settings: Settings) -> Transcriber:
         model_name=settings.whisper_model,
         model_dir=settings.whisper_model_dir,
         cpu_threads=settings.whisper_cpu_threads,
+        max_seconds=settings.voice_max_seconds,
     )

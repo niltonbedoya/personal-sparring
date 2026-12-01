@@ -355,3 +355,6 @@ def voice_echo(transcript: str) -> str:
     if len(transcript) > VOICE_ECHO_MAX_CHARS:
         excerpt = excerpt.rstrip() + "…"
     return f"🎙️ Te entendí: «{excerpt}»"
+
+
+VOICE_BUSY_REPLY = "Tengo varias notas de voz en cola; dame un momento y vuelve a enviarla."

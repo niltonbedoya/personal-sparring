@@ -17,6 +17,7 @@ from pydantic import ValidationError
 
 from personal_sparring.config import Settings
 from personal_sparring.stt.base import (
+    AudioTooLongError,
     FakeTranscriber,
     TranscriptionError,
     TranscriptionUnavailableError,
@@ -75,6 +76,7 @@ def test_voice_settings_read_from_environment(monkeypatch):
         {"whisper_cpu_threads": 0},
         {"voice_max_seconds": 0},
         {"voice_max_bytes": 0},
+        {"voice_max_pending": 0},
         {"whisper_model": ""},
     ],
 )
@@ -99,15 +101,19 @@ def test_factory_none_provider_reports_voice_unavailable():
 
 def test_factory_default_builds_faster_whisper_lazily_from_settings(tmp_path):
     settings = settings_for(
-        whisper_model="tiny", whisper_model_dir=str(tmp_path), whisper_cpu_threads=3
+        whisper_model="tiny",
+        whisper_model_dir=str(tmp_path),
+        whisper_cpu_threads=3,
+        voice_max_seconds=90,
     )
     transcriber = build_transcriber(settings)
     assert isinstance(transcriber, FasterWhisperTranscriber)
-    assert (transcriber.model_name, transcriber.model_dir, transcriber.cpu_threads) == (
-        "tiny",
-        str(tmp_path),
-        3,
-    )
+    assert (
+        transcriber.model_name,
+        transcriber.model_dir,
+        transcriber.cpu_threads,
+        transcriber.max_seconds,
+    ) == ("tiny", str(tmp_path), 3, 90)
     assert transcriber.loaded is False  # nothing loaded at startup
 
 
@@ -155,7 +161,7 @@ class FakeWhisperModel:
         return segments(), SimpleNamespace(duration=1.0)
 
 
-def fake_decoder(data: bytes) -> np.ndarray:
+def fake_decoder(data: bytes, *, max_seconds: float | None = None) -> np.ndarray:
     """Stands in for PyAV in adapter tests: one float sample per input byte."""
     return np.frombuffer(data, dtype=np.uint8).astype(np.float32) / 255.0
 
@@ -364,3 +370,23 @@ def test_decode_audio_reads_telegram_style_ogg_opus():
 def test_decode_audio_rejects_empty_or_corrupt_input(payload):
     with pytest.raises(TranscriptionError):
         decode_audio(payload)
+
+
+def test_decode_audio_stops_once_the_real_duration_exceeds_the_limit():
+    # The declared Telegram duration is client data: the decoded length is what counts.
+    three_seconds = encode_tone("wav", "pcm_s16le", rate=8000, layout="mono", seconds=3.0)
+    with pytest.raises(AudioTooLongError):
+        decode_audio(three_seconds, max_seconds=1)
+    # One second of tolerance absorbs rounding of the declared duration.
+    one_and_a_half = encode_tone("wav", "pcm_s16le", rate=8000, layout="mono", seconds=1.5)
+    assert abs(len(decode_audio(one_and_a_half, max_seconds=1)) - 24000) <= 64
+    assert len(decode_audio(three_seconds)) > 40000  # no limit: decodes everything
+
+
+def test_adapter_rejects_audio_longer_than_the_limit_before_inference(tmp_path):
+    model = FakeWhisperModel()
+    adapter = make_adapter(model, [], tmp_path, decoder=decode_audio, max_seconds=1)
+    audio = encode_tone("ogg", "libopus", rate=48000, layout="mono", seconds=3.0)
+    with pytest.raises(AudioTooLongError):
+        adapter.transcribe(audio, mime_type="audio/ogg")
+    assert model.calls == []  # a truncated note is never transcribed

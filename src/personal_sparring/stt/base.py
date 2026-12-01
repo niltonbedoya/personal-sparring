@@ -50,3 +50,7 @@ class UnavailableTranscriber:
 
     def transcribe(self, audio: bytes, *, mime_type: str) -> str:
         raise TranscriptionUnavailableError("speech-to-text disabled")
+
+
+class AudioTooLongError(TranscriptionError):
+    """The decoded audio is longer than VOICE_MAX_SECONDS (whatever the client declared)."""

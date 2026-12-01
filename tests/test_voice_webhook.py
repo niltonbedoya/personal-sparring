@@ -20,6 +20,7 @@ from personal_sparring.domain.models import (
     User,
 )
 from personal_sparring.graph.replies import (
+    VOICE_BUSY_REPLY,
     VOICE_NOT_UNDERSTOOD_REPLY,
     VOICE_UNAVAILABLE_REPLY,
     voice_too_long_reply,
@@ -29,6 +30,7 @@ from personal_sparring.notifier import RecordingNotifier
 from personal_sparring.observability.logging import JsonFormatter
 from personal_sparring.persistence.repositories import TenantRepository, UserDirectory
 from personal_sparring.stt.base import (
+    AudioTooLongError,
     FakeTranscriber,
     TranscriptionError,
     UnavailableTranscriber,
@@ -397,3 +399,136 @@ def test_outbound_payload_carries_the_input_mode(app, client, notifier):
     activate(app)
     post_voice(client)
     assert json.loads(notifier.sent[0].model_dump_json())["input_mode"] == "voice"
+
+
+# ------------------------------------------------------- review advisories
+def test_audio_longer_than_declared_gets_the_too_long_reply(settings, llm, notifier, service_logs):
+    lying = FakeTranscriber(error=AudioTooLongError("decoded audio exceeds the limit"))
+    post_voice(TestClient(build(settings, llm, notifier, lying)), duration=3)
+    assert [(m.text, m.input_mode) for m in notifier.sent] == [(voice_too_long_reply(300), "voice")]
+    assert llm.calls == []
+    assert voice_events(service_logs)[0]["outcome"] == "too_long"
+
+
+class GatedTranscriber(FakeTranscriber):
+    """Blocks inside `transcribe` until released, to observe what happens meanwhile."""
+
+    def __init__(self) -> None:
+        super().__init__(transcript=TRANSCRIPT)
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def transcribe(self, audio: bytes, *, mime_type: str) -> str:
+        self.started.set()
+        assert self.release.wait(timeout=10)
+        return super().transcribe(audio, mime_type=mime_type)
+
+
+def test_text_sent_after_a_voice_note_is_answered_after_it(settings, llm, notifier):
+    gated = GatedTranscriber()
+    app = build(settings, llm, notifier, gated)
+    activate(app)
+    voice = threading.Thread(target=lambda: post_voice(TestClient(app), update_id=1))
+    voice.start()
+    assert gated.started.wait(timeout=5)
+    text_payload = {"update_id": 2, "chat_id": ALLOWED_CHAT, "text": "Y otra cosa"}
+    text = threading.Thread(
+        target=lambda: TestClient(app).post("/webhook/telegram", json=text_payload, headers=HEADERS)
+    )
+    text.start()
+    text.join(timeout=0.5)  # without per-chat ordering the text reply is sent here
+    gated.release.set()
+    voice.join(timeout=10)
+    text.join(timeout=10)
+    assert [m.idempotency_key for m in notifier.sent] == ["reply:1", "reply:2"]
+    assert notifier.sent[0].text.startswith("🎙️ Te entendí:")
+    assert [role for role, _ in conversation(app)] == ["user", "assistant", "user", "assistant"]
+    assert conversation(app)[0] == ("user", TRANSCRIPT)
+
+
+def test_voice_notes_beyond_the_pending_limit_get_a_busy_reply(settings, llm, notifier):
+    assert settings.voice_max_pending == 3
+    gated = GatedTranscriber()
+    app = build(settings.model_copy(update={"voice_max_pending": 1}), llm, notifier, gated)
+    activate(app)
+    first = threading.Thread(target=lambda: post_voice(TestClient(app), update_id=1))
+    first.start()
+    assert gated.started.wait(timeout=5)
+    response = post_voice(TestClient(app), update_id=2)  # returns at once, nothing parked
+    assert response.json() == {"status": "accepted"}
+    assert VOICE_BUSY_REPLY == (
+        "Tengo varias notas de voz en cola; dame un momento y vuelve a enviarla."
+    )
+    assert [(m.idempotency_key, m.text, m.input_mode) for m in notifier.sent] == [
+        ("reply:2", VOICE_BUSY_REPLY, "voice")
+    ]
+    gated.release.set()
+    first.join(timeout=10)
+    assert len(gated.calls) == 1
+    # The slot is freed once the first note is done.
+    post_voice(TestClient(app), update_id=3)
+    assert len(gated.calls) == 2
+    assert [m.idempotency_key for m in notifier.sent] == ["reply:2", "reply:1", "reply:3"]
+
+
+def test_pending_slot_is_freed_even_when_transcription_fails(settings, llm, notifier):
+    failing = FakeTranscriber(error=TranscriptionError("boom"))
+    app = build(settings.model_copy(update={"voice_max_pending": 1}), llm, notifier, failing)
+    client = TestClient(app)
+    post_voice(client, update_id=1)
+    post_voice(client, update_id=2)
+    assert len(failing.calls) == 2
+    assert VOICE_BUSY_REPLY not in [m.text for m in notifier.sent]
+
+
+@pytest.fixture
+def small_body_cap(monkeypatch):
+    """Shrink the hard body cap so both 413 paths are reachable with small payloads."""
+    monkeypatch.setattr("personal_sparring.api.app.TELEGRAM_FILE_LIMIT", 0)
+    monkeypatch.setattr("personal_sparring.api.app.MULTIPART_OVERHEAD", 512)
+
+
+def test_declared_body_over_the_cap_is_rejected_before_reading(
+    settings, llm, notifier, transcriber, small_body_cap
+):
+    client = TestClient(
+        build(settings.model_copy(update={"voice_max_bytes": 100}), llm, notifier, transcriber)
+    )
+    response = client.post(
+        "/webhook/voice",
+        content=b"tiny",
+        headers={
+            **HEADERS,
+            "Content-Type": "multipart/form-data; boundary=x",
+            "Content-Length": "613",
+        },
+    )
+    assert response.status_code == 413
+    assert response.json() == {"detail": "payload too large"}
+    assert transcriber.calls == [] and notifier.sent == []
+
+
+def test_streamed_body_over_the_cap_is_rejected(
+    app, settings, llm, notifier, transcriber, small_body_cap
+):
+    client = TestClient(
+        build(settings.model_copy(update={"voice_max_bytes": 100}), llm, notifier, transcriber)
+    )
+    boundary = "streamboundary"
+    head = (
+        f'--{boundary}\r\nContent-Disposition: form-data; name="audio"; filename="v.ogg"\r\n\r\n'
+    ).encode()
+
+    def body():  # chunked: no Content-Length for the early check
+        yield head
+        for _ in range(10):
+            yield b"x" * 100
+
+    response = client.post(
+        "/webhook/voice",
+        content=body(),
+        headers={**HEADERS, "Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    assert response.status_code == 413
+    assert response.json() == {"detail": "payload too large"}
+    assert transcriber.calls == [] and notifier.sent == []

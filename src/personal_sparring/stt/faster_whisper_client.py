@@ -21,28 +21,52 @@ import av
 import numpy as np
 
 from personal_sparring.observability.logging import log_event
-from personal_sparring.stt.base import TranscriptionError, TranscriptionUnavailableError
+from personal_sparring.stt.base import (
+    AudioTooLongError,
+    TranscriptionError,
+    TranscriptionUnavailableError,
+)
 
 logger = logging.getLogger("personal_sparring.stt")
 
 LANGUAGE = "es"
 SAMPLE_RATE = 16000
+DURATION_TOLERANCE_SECONDS = 1.0
 
 ModelFactory = Callable[..., Any]
-Decoder = Callable[[bytes], np.ndarray]
+Decoder = Callable[..., np.ndarray]  # (audio, *, max_seconds) -> mono 16 kHz float32
 
 
-def decode_audio(data: bytes) -> np.ndarray:
-    """Decode any container PyAV reads (Telegram sends OGG/Opus) to mono 16 kHz float32."""
+def decode_audio(data: bytes, *, max_seconds: float | None = None) -> np.ndarray:
+    """Decode any container PyAV reads (Telegram sends OGG/Opus) to mono 16 kHz float32.
+
+    With `max_seconds`, decoding stops as soon as the audio is longer than the limit (plus
+    `DURATION_TOLERANCE_SECONDS`): the declared Telegram duration is client data, and a
+    truncated note must never be transcribed as if it were complete.
+    """
+    max_samples = (
+        None if max_seconds is None else (max_seconds + DURATION_TOLERANCE_SECONDS) * SAMPLE_RATE
+    )
+    parts: list[np.ndarray] = []
+    decoded = 0
+
+    def keep(chunk: np.ndarray) -> None:
+        nonlocal decoded
+        decoded += chunk.size
+        if max_samples is not None and decoded > max_samples:
+            raise AudioTooLongError("decoded audio exceeds the voice limit")
+        parts.append(chunk)
+
     try:
         with av.open(io.BytesIO(data)) as container:
             resampler = av.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
-            parts = [
-                out.to_ndarray().reshape(-1)
-                for frame in container.decode(audio=0)
-                for out in resampler.resample(frame)
-            ]
-            parts += [out.to_ndarray().reshape(-1) for out in resampler.resample(None)]
+            for frame in container.decode(audio=0):
+                for out in resampler.resample(frame):
+                    keep(out.to_ndarray().reshape(-1))
+            for out in resampler.resample(None):
+                keep(out.to_ndarray().reshape(-1))
+    except AudioTooLongError:
+        raise
     except Exception as exc:  # noqa: BLE001 - empty, truncated or non-audio payloads
         raise TranscriptionError(f"undecodable audio ({type(exc).__name__})") from None
     if not parts:
@@ -65,12 +89,14 @@ class FasterWhisperTranscriber:
         cpu_threads: int,
         model_factory: ModelFactory | None = None,
         decoder: Decoder = decode_audio,
+        max_seconds: float | None = None,
     ) -> None:
         self.model_name = model_name
         self.model_dir = model_dir
         self.cpu_threads = cpu_threads
         self._factory = model_factory or _load_faster_whisper
         self._decoder = decoder
+        self.max_seconds = max_seconds
         self._model: Any = None
         self._lock = threading.Lock()
 
@@ -119,7 +145,7 @@ class FasterWhisperTranscriber:
     def transcribe(self, audio: bytes, *, mime_type: str) -> str:
         with self._lock:
             model = self._ensure_model()
-            samples = self._decoder(audio)
+            samples = self._decoder(audio, max_seconds=self.max_seconds)
             try:
                 segments, _info = model.transcribe(samples, language=LANGUAGE, vad_filter=True)
                 # Segments are generated lazily: inference happens while iterating.
