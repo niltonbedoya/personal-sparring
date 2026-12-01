@@ -64,7 +64,11 @@ Create `apps/personal-sparring/.env` on the server (see [configuration.md](confi
   stored, like a text message. Logs carry duration, size, transcription time and transcript
   length only.
 - Notes longer than `VOICE_MAX_SECONDS` (5 min) or larger than `VOICE_MAX_BYTES` (10 MB) get a
-  short reply instead of being transcribed. An unintelligible note gets
+  short reply instead of being transcribed. The real length is checked while decoding, so a
+  wrong declared duration cannot slip a longer note through. With more than
+  `VOICE_MAX_PENDING` (3) notes waiting, the next one gets a "busy" reply at once.
+- Turns of the same chat keep their order: a text sent right after a voice note is
+  answered after it. An unintelligible note gets
   "No pude entender el audio, ¿me lo repites o lo escribes?".
 - On the reference server (2 cores) the `small` model transcribes at roughly 2x real time
   (a 1-minute note takes ~30 s). The model loads in the background at startup (~15 s).
@@ -76,6 +80,16 @@ Create `apps/personal-sparring/.env` on the server (see [configuration.md](confi
   not baked answers "voice not available"). The model takes ~0.5 GB of RAM once loaded.
 - Any other message type (photo, sticker, document…) gets
   "Por ahora entiendo mensajes de texto y notas de voz." (**Forward unsupported to API**).
+
+### Known limits
+
+- A voice note in flight is lost if the container restarts mid-transcription: the audio is
+  only in memory and the update id is already marked as processed. Send it again.
+- The Whisper model is fetched by name at build time without a revision pin, so a rebuild may
+  pick up a newer upload of the same model on the Hugging Face Hub.
+- The Telegram Trigger only subscribes to `message` and `callback_query`: edited messages,
+  channel posts and other update types never reach n8n, so they get no reply at all (the
+  "unsupported" reply covers non-text, non-voice *messages* only).
 
 ### Talking to the bot
 
