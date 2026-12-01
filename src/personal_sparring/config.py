@@ -17,6 +17,7 @@ _CHAT_ID = re.compile(r"-?[0-9]+", re.ASCII)
 
 LLMProvider = Literal["anthropic", "gemini", "openrouter", "openai", "ollama", "fake"]
 STTProvider = Literal["faster_whisper", "fake", "none"]
+TTSProvider = Literal["piper", "fake", "none"]
 
 
 class Settings(BaseSettings):
@@ -63,6 +64,15 @@ class Settings(BaseSettings):
     voice_max_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
     # Voice notes waiting or being transcribed; more get a "busy" reply right away.
     voice_max_pending: int = Field(default=3, ge=1)
+
+    # --- Voice replies (local text-to-speech) ---
+    tts_provider: TTSProvider = "piper"
+    piper_voice: str = Field(default="es_ES-davefx-medium", min_length=1)
+    # Local dev default is git-ignored; the Docker image bakes the voice elsewhere.
+    piper_voice_dir: str = Field(default="data/piper", min_length=1)
+    # Longest text spoken aloud; longer replies are cut at a sentence (full text still sent).
+    tts_max_chars: int = Field(default=1500, ge=200)
+    tts_timeout_seconds: float = Field(default=60, gt=0)
 
     # --- Scheduling / locale ---
     timezone: str = "Europe/Madrid"

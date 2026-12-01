@@ -34,3 +34,13 @@ def test_runtime_is_offline_read_only_and_non_root():
     assert 'HF_HUB_OFFLINE: "1"' in COMPOSE
     # The model must not live under the data volume, which would hide it.
     assert not env_value("WHISPER_MODEL_DIR").startswith("/app/data")
+
+
+def test_piper_voice_is_baked_at_build_time_and_readable():
+    assert "ARG PIPER_VOICE=es_ES-davefx-medium" in DOCKERFILE
+    assert env_value("PIPER_VOICE_DIR") == "/opt/piper-voices"
+    assert '-m piper.download_voices --data-dir "$PIPER_VOICE_DIR" "$PIPER_VOICE"' in DOCKERFILE
+    assert 'chmod -R a+rX "$PIPER_VOICE_DIR"' in DOCKERFILE
+    # Baked before the source is copied, and outside the data volume that would hide it.
+    assert DOCKERFILE.index("piper.download_voices") < DOCKERFILE.index("COPY src ./src")
+    assert not env_value("PIPER_VOICE_DIR").startswith("/app/data")

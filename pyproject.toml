@@ -21,6 +21,7 @@ dependencies = [
     "python-multipart>=0.0.34",
     "av>=19.0.2",
     "numpy>=2.5.5",
+    "piper-tts==1.8.0",
 ]
 
 [dependency-groups]

@@ -27,6 +27,11 @@ Secrets have no defaults: the app refuses to start without them.
 | `WHISPER_CPU_THREADS` | no | `4` | CPU threads for transcription (>= 1). Transcriptions run one at a time. |
 | `VOICE_MAX_SECONDS` | no | `300` | Longer voice notes get a short reply instead of being transcribed. Checked against the declared duration and again while decoding (1 s tolerance). |
 | `VOICE_MAX_BYTES` | no | `10485760` (10 MB) | Larger audio files get the same reply; the audio beyond the limit is never buffered. |
+| `TTS_PROVIDER` | no | `piper` | Spoken replies to voice notes: `piper` (local Piper voice on CPU), `fake` (deterministic test audio, no voice) or `none` (voice notes are answered with text only). Text messages are always answered with text only. |
+| `PIPER_VOICE` | no | `es_ES-davefx-medium` | Piper voice name. The Docker image bakes this voice at build time (`--build-arg PIPER_VOICE=...`); a different value at runtime is not available offline. |
+| `PIPER_VOICE_DIR` | no | `data/piper` (image: `/opt/piper-voices`) | Folder with `<voice>.onnx` and `<voice>.onnx.json`. Locally: `uv run python -m piper.download_voices --data-dir data/piper es_ES-davefx-medium`. Without the files, voice notes are answered with text only (logged as `unavailable`). |
+| `TTS_MAX_CHARS` | no | `1500` | Longest text spoken aloud (>= 200, about 1.5–2 minutes of audio). A longer reply is spoken up to the last full sentence that fits, followed by "El resto está en el mensaje de texto."; the full reply is always sent as text below the audio. |
+| `TTS_TIMEOUT_SECONDS` | no | `60` | If synthesis takes longer, the reply is sent as text only (logged as `timeout`). |
 | `VOICE_MAX_PENDING` | no | `3` | Voice notes waiting or being transcribed at once (>= 1). One more gets "Tengo varias notas de voz en cola; dame un momento y vuelve a enviarla." right away. |
 | `TIMEZONE` | no | `Europe/Madrid` | IANA timezone for reminders and the weekly digest. |
 | `WEEKLY_DIGEST_CRON` | no | `0 19 * * sun` | Crontab (minute hour day month weekday) in `TIMEZONE` for the weekly digest. Validated at startup; the weekday must use names (`mon`..`sun`, e.g. `mon-fri`) because APScheduler reads `0` as Monday, not Sunday. A digest missed while the app was down is sent at startup if the cron time is less than 6 hours old. |

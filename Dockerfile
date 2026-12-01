@@ -24,6 +24,15 @@ ENV WHISPER_MODEL=${WHISPER_MODEL} \
 RUN /app/.venv/bin/python -c "import os; from faster_whisper.utils import download_model; name = os.environ['WHISPER_MODEL']; download_model(name, output_dir=os.path.join(os.environ['WHISPER_MODEL_DIR'], name))" \
     && rm -rf /root/.cache/huggingface \
     && chmod -R a+rX "$WHISPER_MODEL_DIR"
+# Bake the Piper voice (spoken replies to voice notes, ~60 MB): `.onnx` + `.onnx.json`.
+ARG PIPER_VOICE=es_ES-davefx-medium
+ENV PIPER_VOICE=${PIPER_VOICE} \
+    PIPER_VOICE_DIR=/opt/piper-voices
+RUN mkdir -p "$PIPER_VOICE_DIR" \
+    && /app/.venv/bin/python -m piper.download_voices --data-dir "$PIPER_VOICE_DIR" "$PIPER_VOICE" \
+    && test -f "$PIPER_VOICE_DIR/$PIPER_VOICE.onnx" \
+    && test -f "$PIPER_VOICE_DIR/$PIPER_VOICE.onnx.json" \
+    && chmod -R a+rX "$PIPER_VOICE_DIR"
 # Never reach the Hugging Face Hub at runtime.
 ENV HF_HUB_OFFLINE=1
 

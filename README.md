@@ -41,7 +41,17 @@ without flattering you.
 | 🛡️ | **Auditor gate.** Every LLM reply passes deterministic checks (block shape, real fronts, no prompt leakage) and an LLM review of tone, grounding and injection obedience, with up to 2 retries and a safe fallback. | ✅ |
 | 🔐 | **Security first:** webhook secret, chat whitelist, tenant isolation, prompt-injection fencing, sanitized logs. | ✅ |
 | 🎙️ | **Voice notes, transcribed locally.** Speak instead of typing: Whisper runs on your own server (audio never stored or sent to the cloud), the transcript is handled exactly like text and the reply shows what was understood. Anything that is not text or voice gets a short explanation instead of silence. | ✅ |
+| 🔊 | **It talks back.** Send a voice note and the answer arrives **spoken** (local Piper voice, Spanish) with the full text below it to re-read the blocks. Emojis and Markdown are cleaned before speaking; if the voice fails, you still get the text. Text messages stay text. | ✅ |
 | ⚡ | **Async webhooks:** n8n gets `200` instantly; replies are pushed back, with retries and idempotency. | ✅ |
+
+## 🗣️ Talk to it
+
+1. Open the bot chat in Telegram, **hold the 🎤 mic** and speak (slide up to **lock** for hands-free).
+2. It transcribes on your server and answers with an **audio reply + the text** below.
+3. One-tap access: **Android** → chat ⋮ menu → *Añadir a la pantalla de inicio*; **iPhone** → pin the chat.
+
+> Real-time calls are not possible with the Telegram Bot API: it is a voice-note conversation.
+> Details in [`docs/deployment.md`](docs/deployment.md#talking-to-the-bot).
 
 ## 🏗️ Architecture
 
@@ -112,6 +122,7 @@ src/personal_sparring/
 ├── persistence/    # tenant-scoped repositories (always filtered by user_id)
 ├── observability/  # structured, sanitized JSON logs
 ├── stt/            # speech-to-text port + local faster-whisper adapter (voice notes)
+├── tts/            # text-to-speech port + local Piper adapter, speech text cleaning
 ├── notifier.py     # authenticated outbound delivery to n8n
 ├── service.py      # application layer: webhook -> graph -> reply
 └── profile_import.py
@@ -132,6 +143,7 @@ docs/               # configuration, profile template (docs/private/ is git-igno
 - [x] **Phase 7** — Deployment to the test server (Docker, CD, smoke test); real-usage test pending your bot, keys and webhook exposure
 - [x] **Phase 8** — Private profile imported into the server database (no restart from zero)
 - [x] **Phase 9** — Voice input: local Whisper transcription, unsupported-message replies
+- [x] **Phase 10** — Voice output: spoken replies to voice notes (local Piper TTS, MP3 via n8n `sendAudio`) + direct-access guide
 
 ## 🧪 Engineering method
 

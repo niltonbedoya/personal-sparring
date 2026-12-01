@@ -298,7 +298,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Idempotency: a retried delivery (same idempotency_key) is not sent twice.\nconst body = $input.first().json.body;\nconst store = $getWorkflowStaticData('global');\nstore.sent = store.sent || {};\nconst now = Date.now();\nfor (const [k, t] of Object.entries(store.sent)) { if (now - t > 86400000) delete store.sent[k]; }\nconst buttons = Array.isArray(body.buttons) ? body.buttons : [];\nreturn [{ json: { duplicate: !!store.sent[body.idempotency_key], idempotency_key: body.idempotency_key,\n  chat_id: body.chat_id, text: body.text, buttons } }];"
+        "jsCode": "// Idempotency: a retried delivery (same idempotency_key) is not sent twice.\nconst body = $input.first().json.body;\nconst store = $getWorkflowStaticData('global');\nstore.sent = store.sent || {};\nconst now = Date.now();\nfor (const [k, t] of Object.entries(store.sent)) { if (now - t > 86400000) delete store.sent[k]; }\nconst buttons = Array.isArray(body.buttons) ? body.buttons : [];\nreturn [{ json: { duplicate: !!store.sent[body.idempotency_key], idempotency_key: body.idempotency_key,\n  chat_id: body.chat_id, text: body.text, buttons,\n  // Voice replies (S3): base64 MP3, sent with sendAudio before the text.\n  audio_base64: body.audio_base64 || null, audio_filename: body.audio_filename || 'respuesta.mp3' } }];"
       },
       "name": "Dedupe",
       "type": "n8n-nodes-base.code",
@@ -332,7 +332,70 @@
         "conditions": {
           "boolean": [
             {
-              "value1": "={{ $json.buttons.length > 0 }}",
+              "value1": "={{ !!$json.audio_base64 }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "name": "Has audio?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        720,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "toBinary",
+        "sourceProperty": "audio_base64",
+        "binaryPropertyName": "data",
+        "options": {
+          "fileName": "={{ $json.audio_filename }}",
+          "mimeType": "audio/mpeg"
+        }
+      },
+      "name": "Audio to file",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        620
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "sendAudio",
+        "chatId": "={{ $('Dedupe').first().json.chat_id }}",
+        "binaryData": true,
+        "binaryPropertyName": "data",
+        "additionalFields": {
+          "title": "Respuesta"
+        }
+      },
+      "name": "Send audio",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1200,
+        620
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_ME",
+          "name": "Telegram personal-sparring bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $('Dedupe').first().json.buttons.length > 0 }}",
               "value2": true
             }
           ]
@@ -342,14 +405,14 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 1,
       "position": [
-        720,
+        1440,
         780
       ]
     },
     {
       "parameters": {
-        "chatId": "={{ $json.chat_id }}",
-        "text": "={{ $json.text }}",
+        "chatId": "={{ $('Dedupe').first().json.chat_id }}",
+        "text": "={{ $('Dedupe').first().json.text }}",
         "replyMarkup": "inlineKeyboard",
         "inlineKeyboard": {
           "rows": [
@@ -357,15 +420,15 @@
               "row": {
                 "buttons": [
                   {
-                    "text": "={{ $json.buttons[0].text }}",
+                    "text": "={{ $('Dedupe').first().json.buttons[0].text }}",
                     "additionalFields": {
-                      "callback_data": "={{ $json.buttons[0].callback_data }}"
+                      "callback_data": "={{ $('Dedupe').first().json.buttons[0].callback_data }}"
                     }
                   },
                   {
-                    "text": "={{ $json.buttons[1].text }}",
+                    "text": "={{ $('Dedupe').first().json.buttons[1].text }}",
                     "additionalFields": {
-                      "callback_data": "={{ $json.buttons[1].callback_data }}"
+                      "callback_data": "={{ $('Dedupe').first().json.buttons[1].callback_data }}"
                     }
                   }
                 ]
@@ -381,7 +444,7 @@
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        960,
+        1680,
         700
       ],
       "credentials": {
@@ -393,8 +456,8 @@
     },
     {
       "parameters": {
-        "chatId": "={{ $json.chat_id }}",
-        "text": "={{ $json.text }}",
+        "chatId": "={{ $('Dedupe').first().json.chat_id }}",
+        "text": "={{ $('Dedupe').first().json.text }}",
         "additionalFields": {
           "appendAttribution": false
         }
@@ -403,7 +466,7 @@
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        960,
+        1680,
         880
       ],
       "credentials": {
@@ -421,7 +484,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1200,
+        1920,
         780
       ]
     }
@@ -541,7 +604,7 @@
         [],
         [
           {
-            "node": "Has buttons?",
+            "node": "Has audio?",
             "type": "main",
             "index": 0
           }
@@ -582,6 +645,46 @@
         [
           {
             "node": "Remember sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has audio?": {
+      "main": [
+        [
+          {
+            "node": "Audio to file",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Has buttons?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audio to file": {
+      "main": [
+        [
+          {
+            "node": "Send audio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send audio": {
+      "main": [
+        [
+          {
+            "node": "Has buttons?",
             "type": "main",
             "index": 0
           }

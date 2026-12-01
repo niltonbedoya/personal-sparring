@@ -1,0 +1,115 @@
+"""Local text-to-speech with Piper (ONNX, CPU) and in-memory MP3 encoding with PyAV.
+
+- The voice (`<voice_dir>/<voice>.onnx` + `.onnx.json`) loads lazily, or through `warm_up`
+  at startup in a background thread, and is reused afterwards.
+- Syntheses are serialized: the target server has 2 cores, so two at once would only make
+  both slower. Callers run this off the event loop.
+- Piper writes a WAV into memory; PyAV re-encodes it to MP3 (64 kbit/s), also in memory.
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+import threading
+import wave
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import av
+
+from personal_sparring.observability.logging import log_event
+from personal_sparring.tts.base import SynthesisError, SynthesisUnavailableError
+
+logger = logging.getLogger("personal_sparring.tts")
+
+MP3_BIT_RATE = 64000
+
+VoiceLoader = Callable[[Path], Any]
+
+
+def wav_to_mp3(wav: bytes) -> bytes:
+    """Re-encode a WAV (as Piper writes it) to MP3, entirely in memory."""
+    try:
+        with av.open(io.BytesIO(wav), format="wav") as source:
+            rate = source.streams.audio[0].rate
+            out_buffer = io.BytesIO()
+            with av.open(out_buffer, "w", format="mp3") as target:
+                stream = target.add_stream("mp3", rate=rate)
+                stream.bit_rate = MP3_BIT_RATE
+                for frame in source.decode(audio=0):
+                    for packet in stream.encode(frame):
+                        target.mux(packet)
+                for packet in stream.encode(None):
+                    target.mux(packet)
+    except Exception as exc:  # noqa: BLE001 - malformed WAV or encoder failure
+        raise SynthesisError(f"mp3 encoding failed ({type(exc).__name__})") from None
+    return out_buffer.getvalue()
+
+
+def _load_piper_voice(path: Path) -> Any:
+    from piper import PiperVoice  # heavy import (onnxruntime): only when voice is used
+
+    return PiperVoice.load(str(path))
+
+
+class PiperSynthesizer:
+    def __init__(
+        self,
+        *,
+        voice_name: str,
+        voice_dir: str,
+        voice_loader: VoiceLoader | None = None,
+    ) -> None:
+        self.voice_name = voice_name
+        self.voice_dir = voice_dir
+        self._loader = voice_loader or _load_piper_voice
+        self._voice: Any = None
+        self._lock = threading.Lock()
+
+    @property
+    def loaded(self) -> bool:
+        return self._voice is not None
+
+    def _ensure_voice(self) -> Any:
+        if self._voice is None:
+            model = Path(self.voice_dir) / f"{self.voice_name}.onnx"
+            config = Path(f"{model}.json")
+            if not (model.is_file() and config.is_file()):
+                raise SynthesisUnavailableError("piper voice files not found")
+            try:
+                self._voice = self._loader(model)
+            except Exception as exc:  # noqa: BLE001 - corrupt files, onnxruntime errors
+                raise SynthesisUnavailableError(
+                    f"piper voice unavailable ({type(exc).__name__})"
+                ) from None
+        return self._voice
+
+    def warm_up(self) -> threading.Thread:
+        """Load the voice in a daemon thread so the first spoken reply does not pay for it.
+        Never blocks startup; a failure is logged and retried on the next voice reply."""
+
+        def load() -> None:
+            try:
+                with self._lock:
+                    self._ensure_voice()
+                log_event(logger, "tts.voice_loaded", voice=self.voice_name)
+            except SynthesisUnavailableError as exc:
+                log_event(logger, "tts.voice_unavailable", level=logging.WARNING, reason=str(exc))
+
+        thread = threading.Thread(target=load, name="piper-warm-up", daemon=True)
+        thread.start()
+        return thread
+
+    def synthesize(self, text: str) -> bytes:
+        with self._lock:
+            voice = self._ensure_voice()
+            buffer = io.BytesIO()
+            try:
+                with wave.open(buffer, "wb") as wav:
+                    voice.synthesize_wav(text, wav)
+            except Exception as exc:  # noqa: BLE001 - inference errors
+                # Only the type: error messages could echo the text.
+                raise SynthesisError(f"synthesis failed ({type(exc).__name__})") from None
+        return wav_to_mp3(buffer.getvalue())

@@ -36,6 +36,7 @@ def settings(tmp_path) -> Settings:
         checkpoint_db_path=(tmp_path / "checkpoints.db").as_posix(),
         llm_provider="fake",
         stt_provider="fake",  # never load a Whisper model in tests
+        tts_provider="fake",  # never load a Piper voice in tests
         enable_scheduler=False,
         n8n_outbound_webhook_url="http://n8n.test/webhook/outbound",
         n8n_outbound_secret="outbound-secret-0123456789",
