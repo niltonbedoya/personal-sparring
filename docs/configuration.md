@@ -21,6 +21,12 @@ Secrets have no defaults: the app refuses to start without them.
 | `N8N_OUTBOUND_WEBHOOK_URL` | for delivery | — | n8n webhook that sends messages to Telegram. |
 | `N8N_OUTBOUND_SECRET` | for delivery | — | Secret sent as `X-Webhook-Secret` to n8n. |
 | `OUTBOUND_TIMEOUT_SECONDS` | no | `30` | Timeout for outbound calls (keep above n8n's Telegram timeout). |
+| `STT_PROVIDER` | no | `faster_whisper` | Speech-to-text for voice notes: `faster_whisper` (local Whisper on CPU), `fake` (fixed test transcript, no model) or `none` (voice notes get a "not available" reply). |
+| `WHISPER_MODEL` | no | `small` | faster-whisper model name. The Docker image bakes this model at build time (`--build-arg WHISPER_MODEL=...`); a different value at runtime is not available offline. |
+| `WHISPER_MODEL_DIR` | no | `data/whisper` (image: `/opt/whisper-models`) | Where the model lives (`<dir>/<model>`). Locally, the model is downloaded here on first use. |
+| `WHISPER_CPU_THREADS` | no | `4` | CPU threads for transcription (>= 1). Transcriptions run one at a time. |
+| `VOICE_MAX_SECONDS` | no | `300` | Longer voice notes get a short reply instead of being transcribed. |
+| `VOICE_MAX_BYTES` | no | `10485760` (10 MB) | Larger audio files get the same reply; the audio beyond the limit is never buffered. |
 | `TIMEZONE` | no | `Europe/Madrid` | IANA timezone for reminders and the weekly digest. |
 | `WEEKLY_DIGEST_CRON` | no | `0 19 * * sun` | Crontab (minute hour day month weekday) in `TIMEZONE` for the weekly digest. Validated at startup; the weekday must use names (`mon`..`sun`, e.g. `mon-fri`) because APScheduler reads `0` as Monday, not Sunday. A digest missed while the app was down is sent at startup if the cron time is less than 6 hours old. |
 | `REMINDER_POLL_SECONDS` | no | `30` | How often due reminders are checked (>= 5). The first check runs at startup (catch-up after downtime). |

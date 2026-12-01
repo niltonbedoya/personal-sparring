@@ -16,6 +16,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 _CHAT_ID = re.compile(r"-?[0-9]+", re.ASCII)
 
 LLMProvider = Literal["anthropic", "gemini", "openrouter", "openai", "ollama", "fake"]
+STTProvider = Literal["faster_whisper", "fake", "none"]
 
 
 class Settings(BaseSettings):
@@ -51,6 +52,15 @@ class Settings(BaseSettings):
     n8n_outbound_secret: SecretStr | None = None
     # Must exceed n8n's own Telegram timeout (10 s) so a slow send is not retried twice.
     outbound_timeout_seconds: float = Field(default=30, gt=0)
+
+    # --- Voice (local speech-to-text) ---
+    stt_provider: STTProvider = "faster_whisper"
+    whisper_model: str = Field(default="small", min_length=1)
+    # Local dev default is git-ignored; the Docker image bakes the model elsewhere.
+    whisper_model_dir: str = Field(default="data/whisper", min_length=1)
+    whisper_cpu_threads: int = Field(default=4, ge=1)
+    voice_max_seconds: int = Field(default=300, gt=0)
+    voice_max_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
 
     # --- Scheduling / locale ---
     timezone: str = "Europe/Madrid"
