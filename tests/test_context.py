@@ -200,13 +200,13 @@ def _seed_history(repo: TenantRepository, count: int) -> None:
         repo.add_log(role, f"turn-{index:02d} " + "x" * 900, node=node)
 
 
-def test_history_is_last_six_turns_truncated_and_excludes_current_message(session):
+def test_history_is_last_eight_turns_truncated_and_excludes_current_message(session):
     repo = make_user(session, 701)
-    _seed_history(repo, 10)
+    _seed_history(repo, 12)
     repo.add_log("user", "current message")  # the service logs it before the graph runs
     context = build_laboral_context(repo, current_text="current message")
-    assert len(context.history) == HISTORY_TURNS == 6
-    assert [t.content[:7] for t in context.history] == [f"turn-{i:02d}" for i in range(4, 10)]
+    assert len(context.history) == HISTORY_TURNS == 8
+    assert [t.content[:7] for t in context.history] == [f"turn-{i:02d}" for i in range(4, 12)]
     assert all(len(t.content) <= TURN_MAX_CHARS == 500 for t in context.history)
 
 
@@ -337,7 +337,7 @@ def test_front_text_fields_are_capped_and_notes_never_sent(session):
     repo = make_user(session, 902)
     repo.upsert_front("Alfa", status="s" * 900, next_milestone="m" * 900, notes="n" * 900)
     (front,) = build_laboral_context(repo, current_text="").data["fronts"]
-    assert set(front) == {"name", "weight", "status", "next_milestone"}
+    assert set(front) == {"name", "weight", "status", "next_milestone", "days_since_update"}
     assert 0 < len(front["status"]) <= 200
     assert 0 < len(front["next_milestone"]) <= 200
 

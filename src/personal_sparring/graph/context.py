@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -30,7 +30,9 @@ from personal_sparring.graph.replies import TOPIC_CLOSED_SUGGESTION, TOPIC_SUGGE
 from personal_sparring.llm.base import Message
 from personal_sparring.persistence.repositories import TenantRepository
 
-HISTORY_TURNS = 6
+HISTORY_TURNS = 8
+# The end-of-topic summary looks further back: it condenses the whole conversation.
+SUMMARY_HISTORY_TURNS = 16
 MEMORIA_TURNS = 12
 TURN_MAX_CHARS = 500
 KEY_DECISIONS_LIMIT = 3
@@ -117,6 +119,15 @@ def _replayable(log) -> str:
     return without_topic_suggestion(log.content) if log.role == "assistant" else log.content
 
 
+def last_llm_node(repo: TenantRepository) -> str | None:
+    """Node ("laboral" or "personal") of the latest LLM conversation reply, if any."""
+    logs = repo.recent_conversation(MEMORIA_TURNS, assistant_nodes=LLM_REPLY_NODES)
+    for log in reversed(logs):
+        if log.role == "assistant":
+            return log.node
+    return None
+
+
 def top_fronts(repo: TenantRepository) -> list[ActiveFront]:
     """At most `FRONTS_LIMIT` fronts, heaviest first (then by name)."""
     fronts = sorted(repo.list_fronts(), key=lambda f: (_FRONT_PRIORITY.index(f.weight), f.name_key))
@@ -136,14 +147,30 @@ def _entry(entry: ChronicleEntry, *, with_person: bool) -> dict[str, Any]:
     return data
 
 
-def build_laboral_context(repo: TenantRepository, *, current_text: str) -> CaseContext:
+def days_since(value: datetime, now: datetime) -> int:
+    """Whole days between `value` and `now` (a naive value is read as UTC)."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return max(0, (now - value).days)
+
+
+def build_laboral_context(
+    repo: TenantRepository,
+    *,
+    current_text: str,
+    history_turns: int = HISTORY_TURNS,
+    now: datetime | None = None,
+) -> CaseContext:
     profile = repo.get_profile()
+    now = now or utcnow()
     fronts = [
         {
             "name": front.name,
             "weight": front.weight.value,
             "status": truncate(front.status, FRONT_FIELD_MAX_CHARS),
             "next_milestone": truncate(front.next_milestone, FRONT_FIELD_MAX_CHARS),
+            # Lets the specialist ask about a front whose status may be stale.
+            "days_since_update": days_since(front.updated_at, now),
         }
         for front in top_fronts(repo)
     ]
@@ -158,11 +185,13 @@ def build_laboral_context(repo: TenantRepository, *, current_text: str) -> CaseC
             ],
             "decisions": [_entry(e, with_person=False) for e in decisions],
         },
-        history=recent_history(repo, turns=HISTORY_TURNS, current_text=current_text),
+        history=recent_history(repo, turns=history_turns, current_text=current_text),
     )
 
 
-def build_personal_context(repo: TenantRepository, *, current_text: str) -> CaseContext:
+def build_personal_context(
+    repo: TenantRepository, *, current_text: str, history_turns: int = HISTORY_TURNS
+) -> CaseContext:
     profile = repo.get_profile()
     people = repo.recent_chronicle(ChronicleCategory.PEOPLE_DYNAMICS, PEOPLE_DYNAMICS_LIMIT)
     return CaseContext(
@@ -179,7 +208,7 @@ def build_personal_context(repo: TenantRepository, *, current_text: str) -> Case
             ),
             "people_dynamics": [_entry(e, with_person=True) for e in people],
         },
-        history=recent_history(repo, turns=HISTORY_TURNS, current_text=current_text),
+        history=recent_history(repo, turns=history_turns, current_text=current_text),
     )
 
 

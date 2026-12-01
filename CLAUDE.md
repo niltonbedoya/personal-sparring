@@ -99,6 +99,10 @@ personal-sparring/
 
 ### 6.3 Response protocols
 
+With `REPLY_STYLE=conversation` (default) work and personal turns are short conversational
+replies; the blocks below are the end-of-topic summary (`/resumen`, an explicit request or a
+closed topic). With `REPLY_STYLE=structured` they are produced on every turn.
+
 **Case A — Project / business / time / load (4 mandatory blocks):**
 1. *Destilado en frío* — max 2 lines, the real core of the dilemma.
 2. *Chequeo de carga y sesgos* — explicit contrast against the user's real `active_fronts` and recorded biases (new fronts, over-engineering).

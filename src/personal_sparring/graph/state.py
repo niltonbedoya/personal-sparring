@@ -27,6 +27,7 @@ class TurnState(TypedDict, total=False):
     action: str  # routing.Action value: the mode the target node runs in
     intent: str | None  # LLM intent when free text was classified
     topic_closed: bool  # LLM signal that the topic is settled (used by Phase 5)
+    summary: bool  # the turn answers with the end-of-topic summary (Case A/B blocks)
     needs_audit: bool  # True when the reply was produced by the LLM (and must be audited)
     reply_kind: str  # "case_a" | "case_b" | "general" for LLM replies (selects audit checks)
     structured: dict[str, Any] | None  # the specialist's structured answer (None if invalid)
