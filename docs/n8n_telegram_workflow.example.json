@@ -362,7 +362,8 @@
       "position": [
         960,
         620
-      ]
+      ],
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
@@ -386,7 +387,8 @@
           "id": "REPLACE_ME",
           "name": "Telegram personal-sparring bot"
         }
-      }
+      },
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {

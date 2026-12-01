@@ -101,13 +101,16 @@ Create `apps/personal-sparring/.env` on the server (see [configuration.md](confi
   "El resto está en el mensaje de texto.".
 - If synthesis fails, the voice is missing or it takes longer than `TTS_TIMEOUT_SECONDS`, the
   reply is sent as text only and a `tts.synthesis` log records the outcome (`failed`,
-  `unavailable`, `timeout`), sizes and timings only. Fixed notices (voice not understood, too
+  `unavailable`, `timeout`, `busy`), sizes and timings only. A synthesis that timed out
+  cannot be interrupted: until it ends, later voice turns skip audio at once (`busy`)
+  instead of queueing behind it. Fixed notices (voice not understood, too
   long, queue busy) are always text only.
 - Benchmark on the reference server: synthesis at ~13x real time and MP3 encoding in ~0.3 s,
   so a 1-minute spoken reply is ready in about 5 s.
 - n8n's Telegram node has no `sendVoice`, so the reply is an audio file (with a player and a
-  "Respuesta" title) rather than a voice bubble. If the text step fails after the audio was
-  sent, the API retry may send the audio again.
+  "Respuesta" title) rather than a voice bubble. If converting or sending the audio fails in
+  n8n, the run continues and the text is still sent. If the text step fails after the audio
+  was sent, the API retry may send the audio again.
 
 ### Known limits
 

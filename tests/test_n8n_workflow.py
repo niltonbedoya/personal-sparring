@@ -121,3 +121,11 @@ def test_text_is_still_sent_after_the_audio_with_or_without_buttons():
         assert "$('Dedupe')" in params["chatId"] and "$('Dedupe')" in params["text"]
     buttons = node(workflow, "Send with buttons")["parameters"]["inlineKeyboard"]["rows"][0]
     assert all("$('Dedupe')" in b["text"] for b in buttons["row"]["buttons"])
+
+
+def test_audio_delivery_failure_still_sends_the_text():
+    # A sendAudio or conversion error (rate limit, rejected file) must not stop the run:
+    # the item continues to "Has buttons?", which reads Dedupe's output, so the text arrives.
+    workflow = load()
+    for name in ("Audio to file", "Send audio"):
+        assert node(workflow, name).get("onError") == "continueRegularOutput", name
