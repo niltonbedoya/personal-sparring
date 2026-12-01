@@ -48,7 +48,7 @@ from personal_sparring.tts.base import (
     UnavailableSynthesizer,
 )
 from personal_sparring.tts.text import speakable_text
-from personal_sparring.voice_sender import VoiceSender
+from personal_sparring.voice_sender import VoiceSender, VoiceSendError
 
 logger = logging.getLogger("personal_sparring.service")
 
@@ -341,11 +341,14 @@ class ConversationService:
         """Never raises: if Telegram refuses the voice note, the text still goes out."""
         assert self.voice_sender is not None
         started = time.perf_counter()
-        outcome, error_type = "ok", None
+        outcome, error_type, reason = "ok", None, None
         try:
             self.voice_sender.send_voice(chat_id, audio)
         except Exception as exc:  # noqa: BLE001 - delivery problem: degrade to text
             outcome, error_type = "failed", type(exc).__name__
+            # VoiceSendError messages are built without the token (HTTP status or error
+            # type); any other message could embed private text and is not logged.
+            reason = str(exc) if isinstance(exc, VoiceSendError) else None
         log_event(
             logger,
             "voice.delivery",
@@ -355,12 +358,13 @@ class ConversationService:
             seconds=round(time.perf_counter() - started, 2),
             outcome=outcome,
             error_type=error_type,
+            reason=reason,
         )
 
     def _speak(self, reply: str) -> bytes | None:
-        """Spoken reply as base64 MP3, or None (text-only) when there is nothing to say or
-        synthesis is disabled, unavailable, failing or too slow. Never raises; every outcome
-        is logged with sizes and timings only (no text, no audio)."""
+        """Spoken reply as audio bytes (MP3, or OGG/Opus for voice notes), or None (text-only)
+        when there is nothing to say or synthesis is disabled, unavailable, failing or too slow.
+        Never raises; every outcome is logged with sizes and timings only (no text, no audio)."""
         spoken, truncated = speakable_text(reply, max_chars=self.settings.tts_max_chars)
         started = time.perf_counter()
         audio = b""

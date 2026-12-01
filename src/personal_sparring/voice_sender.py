@@ -32,12 +32,14 @@ class TelegramVoiceSender:
         self,
         *,
         token: str,
-        timeout: float = 30.0,
+        timeout: httpx.Timeout | None = None,
         base_url: str = TELEGRAM_API_URL,
         client: httpx.Client | None = None,
     ) -> None:
         self._url = f"{base_url}/bot{token}/sendVoice"
-        self._client = client or httpx.Client(timeout=timeout)
+        # Short on purpose: the text of the reply waits for this call.
+        self.timeout = timeout or httpx.Timeout(15.0, connect=5.0)
+        self._client = client or httpx.Client(timeout=self.timeout)
 
     def send_voice(self, chat_id: int, audio: bytes) -> None:
         try:

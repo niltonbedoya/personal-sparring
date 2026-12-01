@@ -249,3 +249,40 @@ def test_voice_turn_without_audio_sends_no_voice_note(settings, api_logs):
     assert sender.sent == []
     assert notifier.sent[0].text.endswith(REPLY)
     assert delivery_events(api_logs) == []
+
+
+def test_http_client_logs_never_carry_the_token(caplog):
+    # httpx logs each request line with its full URL, and the token is part of the URL path.
+    from personal_sparring.observability.logging import configure_logging
+
+    # Do not rely on a third-party import (e.g. LiteLLM) having silenced these loggers.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.NOTSET)
+    configure_logging("DEBUG")
+    with caplog.at_level(logging.DEBUG):
+        telegram(lambda request: httpx.Response(200, json={"ok": True})).send_voice(1, b"x")
+    rendered = " ".join(record.getMessage() for record in caplog.records)
+    assert TOKEN not in rendered
+
+
+def test_sender_uses_short_timeouts_so_the_text_is_not_held_back():
+    sender = TelegramVoiceSender(token=TOKEN)
+    assert sender.timeout == httpx.Timeout(15.0, connect=5.0)
+
+
+def test_failed_voice_note_logs_the_telegram_status(settings, api_logs):
+    sender = RecordingVoiceSender(error=VoiceSendError("telegram sendVoice failed (HTTP 401)"))
+    notifier = RecordingNotifier()
+    post_voice(TestClient(build_app(settings, voice_sender=sender, notifier=notifier)))
+    [event] = delivery_events(api_logs)
+    assert event.fields["reason"] == "telegram sendVoice failed (HTTP 401)"
+
+
+def test_unexpected_voice_errors_never_log_their_message(settings, api_logs):
+    sender = RecordingVoiceSender(error=RuntimeError("private reply text"))
+    notifier = RecordingNotifier()
+    post_voice(TestClient(build_app(settings, voice_sender=sender, notifier=notifier)))
+    [event] = delivery_events(api_logs)
+    assert event.fields["error_type"] == "RuntimeError"
+    assert event.fields["reason"] is None
+    assert notifier.sent[0].text.endswith(REPLY)
