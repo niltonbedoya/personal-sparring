@@ -42,6 +42,8 @@ from personal_sparring.scheduler.jobs import build_scheduler
 from personal_sparring.service import ConversationService
 from personal_sparring.stt.base import Transcriber
 from personal_sparring.stt.factory import build_transcriber
+from personal_sparring.tts.base import Synthesizer
+from personal_sparring.tts.factory import build_synthesizer
 
 logger = logging.getLogger("personal_sparring.api")
 
@@ -96,6 +98,7 @@ def create_app(
     notifier: Notifier | None = None,
     checkpointer: str | None = None,
     transcriber: Transcriber | None = None,
+    synthesizer: Synthesizer | None = None,
 ) -> FastAPI:
     configure_logging(settings.log_level)
     engine = make_engine(settings.database_url)
@@ -108,8 +111,14 @@ def create_app(
         build_graph(deps, make_checkpointer(checkpointer or settings.checkpoint_db_path))
     )
     transcriber = transcriber or build_transcriber(settings)
+    synthesizer = synthesizer or build_synthesizer(settings)
     service = ConversationService(
-        engine=engine, runner=runner, notifier=notifier, settings=settings, transcriber=transcriber
+        engine=engine,
+        runner=runner,
+        notifier=notifier,
+        settings=settings,
+        transcriber=transcriber,
+        synthesizer=synthesizer,
     )
     container = Container(settings, engine, llm, notifier, runner, service)
 
@@ -123,9 +132,10 @@ def create_app(
             scheduler.start()
             log_event(logger, "scheduler.started", jobs=[job.id for job in scheduler.get_jobs()])
         app.state.scheduler = scheduler
-        warm_up = getattr(transcriber, "warm_up", None)
-        if callable(warm_up):
-            warm_up()  # background thread: never delays startup or /health
+        for voice_engine in (transcriber, synthesizer):
+            warm_up = getattr(voice_engine, "warm_up", None)
+            if callable(warm_up):
+                warm_up()  # background thread: never delays startup or /health
         try:
             yield
         finally:

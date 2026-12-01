@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from typing import Literal
 
 from sqlalchemy import Engine
@@ -39,10 +41,40 @@ from personal_sparring.stt.base import (
     TranscriptionUnavailableError,
     UnavailableTranscriber,
 )
+from personal_sparring.tts.base import (
+    SynthesisDisabledError,
+    SynthesisUnavailableError,
+    Synthesizer,
+    UnavailableSynthesizer,
+)
+from personal_sparring.tts.text import speakable_text
 
 logger = logging.getLogger("personal_sparring.service")
 
 InputMode = Literal["text", "voice"]
+_QUIET_TTS_OUTCOMES = {"ok", "disabled"}
+
+
+def _call_with_timeout(func: Callable[[str], bytes], text: str, timeout: float) -> bytes:
+    """Run `func(text)` in a daemon thread; TimeoutError when it takes longer than `timeout`.
+    A stalled synthesis keeps running in the background (it cannot be interrupted) but never
+    blocks the reply, and a daemon thread never blocks shutdown."""
+    result: dict[str, object] = {}
+
+    def run() -> None:
+        try:
+            result["audio"] = func(text)
+        except BaseException as exc:  # noqa: BLE001 - re-raised in the caller's thread
+            result["error"] = exc
+
+    worker = threading.Thread(target=run, name="tts-synthesis", daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        raise TimeoutError("synthesis timed out")
+    if "error" in result:
+        raise result["error"]  # type: ignore[misc]
+    return result["audio"]  # type: ignore[return-value]
 
 
 class ConversationService:
@@ -54,12 +86,14 @@ class ConversationService:
         notifier: Notifier,
         settings: Settings,
         transcriber: Transcriber | None = None,
+        synthesizer: Synthesizer | None = None,
     ) -> None:
         self.engine = engine
         self.runner = runner
         self.notifier = notifier
         self.settings = settings
         self.transcriber = transcriber or UnavailableTranscriber()
+        self.synthesizer = synthesizer or UnavailableSynthesizer()
         # Re-entrant: a voice turn holds its chat's lock from transcription to delivery.
         self._locks: defaultdict[int, threading.RLock] = defaultdict(threading.RLock)
         self._locks_guard = threading.Lock()
@@ -249,6 +283,9 @@ class ConversationService:
             )
             reply, buttons = FALLBACK_REPLY, None
 
+        # S3: a voice turn is answered with audio too. Synthesized before the echo is
+        # prepended, so the echo is shown but never spoken.
+        audio = self._speak(reply) if input_mode == "voice" else None
         if echo:
             # Only the outbound text carries the echo; the stored reply stays unchanged.
             reply = f"{echo}\n\n{reply}"
@@ -260,9 +297,48 @@ class ConversationService:
                 idempotency_key=f"reply:{update_id}",
                 buttons=buttons,
                 input_mode=input_mode,
+                audio_base64=audio,
             ),
             user_id=user_id,
         )
+
+    def _speak(self, reply: str) -> str | None:
+        """Spoken reply as base64 MP3, or None (text-only) when there is nothing to say or
+        synthesis is disabled, unavailable, failing or too slow. Never raises; every outcome
+        is logged with sizes and timings only (no text, no audio)."""
+        spoken, truncated = speakable_text(reply, max_chars=self.settings.tts_max_chars)
+        started = time.perf_counter()
+        audio = b""
+        outcome = "ok"
+        if not spoken:
+            outcome = "empty"
+        else:
+            try:
+                audio = _call_with_timeout(
+                    self.synthesizer.synthesize, spoken, self.settings.tts_timeout_seconds
+                )
+            except SynthesisDisabledError:
+                outcome = "disabled"
+            except SynthesisUnavailableError:
+                outcome = "unavailable"
+            except TimeoutError:
+                outcome = "timeout"
+            except Exception:  # noqa: BLE001 - engine crash: fall back to text, never silent
+                outcome = "failed"
+            if outcome == "ok" and not audio:
+                outcome = "failed"
+        log_event(
+            logger,
+            "tts.synthesis",
+            level=logging.INFO if outcome in _QUIET_TTS_OUTCOMES else logging.WARNING,
+            reply_chars=len(reply),
+            spoken_chars=len(spoken),
+            truncated=truncated,
+            synthesis_seconds=round(time.perf_counter() - started, 2),
+            bytes=len(audio) if outcome == "ok" else 0,
+            outcome=outcome,
+        )
+        return base64.b64encode(audio).decode("ascii") if outcome == "ok" else None
 
     def _deliver(self, message: OutboundMessage, *, user_id: str | None) -> None:
         try:

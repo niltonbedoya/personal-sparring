@@ -1,6 +1,8 @@
 """Outbound delivery to n8n (which relays to Telegram).
 
 Plain text only (no parse_mode): Markdown parsing errors in Telegram would drop messages.
+Replies to voice notes may also carry the spoken reply as a base64 MP3 (S3); the audio keys
+are left out of the payload entirely when there is no audio.
 """
 
 from __future__ import annotations
@@ -12,13 +14,16 @@ from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
 import httpx
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from personal_sparring.observability.logging import log_event
 
 logger = logging.getLogger("personal_sparring.notifier")
 
 TELEGRAM_TEXT_LIMIT = 4096
+AUDIO_MIME_TYPE = "audio/mpeg"
+AUDIO_FILENAME = "respuesta.mp3"
+AUDIO_FIELDS = frozenset({"audio_base64", "audio_mime", "audio_filename"})
 
 
 def check_callback_bytes(value: str) -> str:
@@ -46,11 +51,29 @@ class OutboundMessage(BaseModel):
     buttons: list[Button] | None = Field(default=None, min_length=2, max_length=2)
     # How the user wrote the message this answers ("voice" lets n8n reply with audio later).
     input_mode: Literal["text", "voice"] = "text"
+    # Spoken reply (MP3, base64) for voice turns; n8n sends it with sendAudio before the text.
+    audio_base64: str | None = Field(default=None, min_length=1)
+    audio_mime: Literal["audio/mpeg"] | None = None
+    audio_filename: str | None = Field(default=None, min_length=1, max_length=64)
 
     @field_validator("text")
     @classmethod
     def _truncate(cls, value: str) -> str:
         return value[:TELEGRAM_TEXT_LIMIT]
+
+    @model_validator(mode="after")
+    def _audio_metadata(self) -> OutboundMessage:
+        if self.audio_base64 is None:
+            self.audio_mime = self.audio_filename = None
+        else:
+            self.audio_mime = self.audio_mime or AUDIO_MIME_TYPE
+            self.audio_filename = self.audio_filename or AUDIO_FILENAME
+        return self
+
+    def payload(self) -> dict:
+        """JSON body for n8n. Without audio it is exactly the pre-voice-reply payload."""
+        exclude = AUDIO_FIELDS if self.audio_base64 is None else None
+        return self.model_dump(mode="json", exclude=exclude)
 
 
 class DeliveryError(RuntimeError):
@@ -84,7 +107,7 @@ class N8nNotifier:
         self._retry_delays = tuple(retry_delays)
 
     def send(self, message: OutboundMessage) -> None:
-        payload = message.model_dump(mode="json")
+        payload = message.payload()
         headers = {"X-Webhook-Secret": self._secret}
         attempts = len(self._retry_delays) + 1
         for attempt in range(attempts):
