@@ -116,6 +116,7 @@ class GraphRunner:
             "action": "",
             "intent": None,
             "topic_closed": False,
+            "summary": False,
             "needs_audit": False,
             "reply_kind": "",
             "structured": None,

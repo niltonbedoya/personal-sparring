@@ -42,6 +42,7 @@ class Action(StrEnum):
     PROFILE = "profile"
     FRONTS = "fronts"
     PROFILE_UPDATE = "profile_update"
+    STATUS_CHECK = "status_check"
     # reminder
     REMINDERS_COMMAND = "reminders_command"
     AWAITING_TIME = "awaiting_time"
@@ -55,6 +56,8 @@ class Action(StrEnum):
     GENERAL = "general"
     # laboral
     CASE_A = "case_a"
+    # laboral or personal: the end-of-topic summary (the orchestrator picks the node)
+    SUMMARY = "summary"
     # direct replies
     HELP = "help"
     UNKNOWN_CALLBACK = "unknown_callback"
@@ -74,6 +77,8 @@ _COMMANDS: dict[str, RouteDecision] = {
     "/cancelar": RouteDecision(Target.REMINDER, Action.CANCEL_REMINDER),
     "/perfil": RouteDecision(Target.MEMORIA, Action.PROFILE),
     "/frentes": RouteDecision(Target.MEMORIA, Action.FRONTS),
+    "/estado": RouteDecision(Target.MEMORIA, Action.STATUS_CHECK),
+    "/resumen": RouteDecision(Target.LABORAL, Action.SUMMARY),
     "/ayuda": RouteDecision(Target.REPLY, Action.HELP),
     "/help": RouteDecision(Target.REPLY, Action.HELP),
     "/start": RouteDecision(Target.PERSONAL, Action.START),
@@ -155,6 +160,8 @@ class IntentClassification(BaseModel):
     intent: Literal["laboral", "personal", "memoria", "reminder", "general"]
     confidence: float = Field(ge=0.0, le=1.0)
     topic_closed: bool = False
+    # The user asks for the summary / conclusions of the conversation so far.
+    wants_summary: bool = False
 
 
 _INTENT_DECISIONS: dict[str, RouteDecision] = {

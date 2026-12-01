@@ -5,6 +5,10 @@ These never touch the LLM. Phase placeholders are replaced by later phases.
 
 from __future__ import annotations
 
+import re
+import unicodedata
+from datetime import UTC, datetime
+
 from personal_sparring.domain.models import (
     ActiveFront,
     ChronicleCategory,
@@ -52,6 +56,8 @@ HELP_REPLY = (
     "🧭 Comandos disponibles:\n"
     "/perfil — resumen de tu perfil\n"
     "/frentes — tus frentes activos\n"
+    "/estado — repasar cómo va cada proyecto\n"
+    "/resumen — resumen estructurado de lo que hemos hablado\n"
     "/bitacora — proponer una entrada de bitácora\n"
     "/recordatorios — tus recordatorios pendientes\n"
     "/cancelar <código> — cancelar un recordatorio\n"
@@ -98,6 +104,11 @@ NO_PROFILE_REPLY = (
 )
 
 NO_FRONTS_REPLY = "No tienes frentes activos registrados."
+
+NOTHING_TO_SUMMARIZE_REPLY = (
+    "📝 Todavía no hemos hablado de nada que pueda resumir. Cuéntame qué tienes entre "
+    "manos y, cuando quieras cerrar el tema, escribe /resumen."
+)
 
 SUMMARY_FIELD_MAX_CHARS = 300
 _EMPTY = "—"
@@ -320,10 +331,20 @@ FRONT_CHANGED = "Actualizado"
 FRONT_RELEASED = "Liberado"
 
 
-def front_changes_summary(applied: list[tuple[str, ActiveFront]]) -> str:
-    """Deterministic summary of the front changes actually applied (never LLM text)."""
+def front_changes_summary(
+    applied: list[tuple[str, ActiveFront]], all_fronts: list[ActiveFront] | None = None
+) -> str:
+    """Deterministic summary of the front changes actually applied (never LLM text).
+
+    When a front was added while others are still in development (`all_fronts`), it asks
+    whether one of those was finished first (S16)."""
     lines = ["🧠 He anotado estos cambios en tus frentes:"]
     lines += [f"• {label}: {front.name} — {_front_details(front)}" for label, front in applied]
+    added = [front for label, front in applied if label == FRONT_ADDED]
+    added_ids = {front.id for front in added}
+    pending = [f for f in in_development(all_fronts or []) if f.id not in added_ids]
+    if added and pending:
+        lines += ["", new_front_question([f.name for f in added], pending)]
     lines += ["", "Usa /frentes para verlos todos."]
     return "\n".join(lines)
 
@@ -358,3 +379,85 @@ def voice_echo(transcript: str) -> str:
 
 
 VOICE_BUSY_REPLY = "Tengo varias notas de voz en cola; dame un momento y vuelve a enviarla."
+
+
+# ------------------------------------------------------------- project status (S16)
+# A front whose status says it already works counts as an achievement, not as load.
+# Whole words only, and never right after a negation ("no terminado", "not live").
+_RUNNING = re.compile(
+    r"(?<!\bno )(?<!\bsin )(?<!\bnot )\b(?:produccion|funcionando|en uso|operativ\w*"
+    r"|terminad\w*|lanzad\w*|publicad\w*|completad\w*|finalizad\w*|production|live"
+    r"|launched|done)\b"
+)
+STALE_STATUS_DAYS = 14
+IN_DEVELOPMENT_LIMIT = 3
+
+NO_FRONTS_STATUS_REPLY = (
+    "📋 Aún no tengo ningún proyecto registrado. Cuéntame en qué estás trabajando y cómo "
+    "va cada cosa (en producción, en desarrollo, pausado, idea…) y lo anoto."
+)
+STATUS_CHECK_FOOTER = (
+    "Cuéntame en un mensaje cómo va cada uno (en producción, en desarrollo, pausado, "
+    "terminado…) y lo actualizo. Los marcados con ❓ son los que no sé cómo van."
+)
+
+
+def _fold(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def is_running(front: ActiveFront) -> bool:
+    """The status says the front already works (in production, in use, finished...)."""
+    return bool(_RUNNING.search(" ".join(_fold(front.status).split())))
+
+
+def in_development(fronts: list[ActiveFront]) -> list[ActiveFront]:
+    """Fronts still open: not released and not already working."""
+    return [f for f in fronts if f.weight != FrontWeight.RELEASED and not is_running(f)]
+
+
+def _age_days(front: ActiveFront, now: datetime) -> int:
+    updated = front.updated_at
+    if updated.tzinfo is None:
+        updated = updated.replace(tzinfo=UTC)
+    return max(0, (now - updated).days)
+
+
+def needs_status(front: ActiveFront, now: datetime) -> bool:
+    """Unknown or stale status: the sparring should ask instead of assuming."""
+    return (
+        not front.status.strip()
+        or front.weight == FrontWeight.UNKNOWN
+        or _age_days(front, now) > STALE_STATUS_DAYS
+    )
+
+
+def status_check_reply(fronts: list[ActiveFront], *, now: datetime) -> str:
+    """`/estado`: every open front with what is known of it, asking for an update."""
+    open_fronts = [f for f in fronts if f.weight != FrontWeight.RELEASED]
+    if not open_fronts:
+        return NO_FRONTS_STATUS_REPLY
+    ordered = sorted(open_fronts, key=lambda f: (_WEIGHT_ORDER.index(f.weight), f.name_key))
+    lines = ["📋 Repasemos tus proyectos:"]
+    for front in ordered:
+        mark = "❓" if needs_status(front, now) else "✅" if is_running(front) else "🔧"
+        status = _short(front.status) if front.status.strip() else "sin estado"
+        age = _age_days(front, now)
+        when = "hoy" if age == 0 else f"hace {age} día" + ("s" if age != 1 else "")
+        lines.append(f"{mark} {front.name} — {status} (actualizado {when})")
+    lines += ["", STATUS_CHECK_FOOTER]
+    return "\n".join(lines)
+
+
+def new_front_question(added: list[str], open_fronts: list[ActiveFront]) -> str:
+    """Asked when a front is added while others are still in development."""
+    names = ", ".join(f.name for f in open_fronts[:IN_DEVELOPMENT_LIMIT])
+    more = len(open_fronts) - IN_DEVELOPMENT_LIMIT
+    if more > 0:
+        names += f" y {more} más"
+    new = ", ".join(f"«{name}»" for name in added)
+    return (
+        f"🤔 Antes de lanzarte con {new}: ¿has terminado o puesto en marcha alguno de "
+        f"estos? {names}. Si alguno ya funciona, dímelo y lo marco como en producción."
+    )

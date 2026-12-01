@@ -279,4 +279,4 @@ def change_fronts(session_factory, llm: LLMClient, user_id: str, text: str) -> M
         session.commit()
         if not applied:
             return MemoriaReply(replies.NO_PROFILE_CHANGES_REPLY, [])
-        return MemoriaReply(replies.front_changes_summary(applied), [])
+        return MemoriaReply(replies.front_changes_summary(applied, repo.list_fronts()), [])

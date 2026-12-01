@@ -38,6 +38,9 @@ def settings(tmp_path) -> Settings:
         stt_provider="fake",  # never load a Whisper model in tests
         tts_provider="fake",  # never load a Piper voice in tests
         enable_scheduler=False,
+        # Most graph tests exercise the Case A/B blocks on every turn; the conversation
+        # style (the production default) is covered in test_conversation_mode.py.
+        reply_style="structured",
         n8n_outbound_webhook_url="http://n8n.test/webhook/outbound",
         n8n_outbound_secret="outbound-secret-0123456789",
     )

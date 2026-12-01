@@ -19,22 +19,29 @@ from functools import wraps
 from personal_sparring.domain.models import ConversationState, FrontWeight, ReminderStatus
 from personal_sparring.graph import audit, memoria, onboarding, replies
 from personal_sparring.graph.context import (
+    HISTORY_TURNS,
+    SUMMARY_HISTORY_TURNS,
     CaseContext,
     build_laboral_context,
     build_personal_context,
+    last_llm_node,
 )
 from personal_sparring.graph.prompts import (
     AUDIT_FEEDBACK_HEADER,
     AUDITOR_SYSTEM_PROMPT,
     CASE_B_SYSTEM_PROMPT,
+    LABORAL_CONVERSATION_PROMPT,
     LABORAL_SYSTEM_PROMPT,
+    PERSONAL_CONVERSATION_PROMPT,
     PERSONAL_SYSTEM_PROMPT,
+    SUMMARY_RULE,
     fence_audit_notes,
     fence_candidate_reply,
 )
 from personal_sparring.graph.reminders import ReminderFlow
 from personal_sparring.graph.routing import (
     Action,
+    RouteDecision,
     Target,
     classify_intent,
     decision_from_intent,
@@ -130,27 +137,98 @@ class Nodes:
             # other turn ends that window first; the proposal stays pending for its buttons.
             with self.deps.session_factory() as session:
                 TenantRepository(session, state["user_id"]).set_state(ConversationState.ACTIVE)
-        update: TurnState = {"intent": None, "topic_closed": False, "needs_audit": False}
+        update: TurnState = {
+            "intent": None,
+            "topic_closed": False,
+            "summary": False,
+            "needs_audit": False,
+        }
+        wants_summary = decision.action is Action.SUMMARY
         if decision.target is Target.CLASSIFY:
             classification = classify_intent(self.deps.llm, text)
             decision = decision_from_intent(classification)
             if classification is not None:
                 update["intent"] = classification.intent
                 update["topic_closed"] = classification.topic_closed
+                # A closed topic ends the conversation with its summary (conversation style).
+                # Reminders and profile changes are never summaries.
+                conversation = decision.target in (Target.LABORAL, Target.PERSONAL)
+                closing = self.conversational and classification.topic_closed
+                wants_summary = (conversation and classification.wants_summary) or (
+                    closing and decision.action in (Action.CASE_A, Action.CASE_B)
+                )
+        if wants_summary:
+            decision = self._summary_decision(state["user_id"], decision)
+            if decision.target is Target.REPLY:
+                return {
+                    **update,
+                    "route": END_ROUTE,
+                    "action": decision.action.value,
+                    "reply": replies.NOTHING_TO_SUMMARIZE_REPLY,
+                }
+            update["summary"] = True
         if decision.target is Target.REPLY:
             reply = replies.HELP_REPLY if decision.action is Action.HELP else UNKNOWN_ACTION_REPLY
             return {**update, "route": END_ROUTE, "action": decision.action.value, "reply": reply}
         return {**update, "route": decision.target.value, "action": decision.action.value}
+
+    @property
+    def conversational(self) -> bool:
+        return self.deps.settings.reply_style == "conversation"
+
+    def _summary_decision(self, user_id: str, decision: RouteDecision) -> RouteDecision:
+        """Where the end-of-topic summary goes. A classified laboral/personal message keeps
+        its node; `/resumen` (or a summary request classified as general) follows the
+        latest LLM reply's node, and with no conversation at all there is nothing to
+        summarize (REPLY)."""
+        target = decision.target
+        if decision.action is Action.SUMMARY or target not in (Target.LABORAL, Target.PERSONAL):
+            with self.deps.session_factory() as session:
+                node = last_llm_node(TenantRepository(session, user_id))
+            if node is None:
+                return RouteDecision(Target.REPLY, Action.SUMMARY)
+            target = Target(node)
+        if target is Target.PERSONAL:
+            return RouteDecision(Target.PERSONAL, Action.CASE_B)
+        return RouteDecision(Target.LABORAL, Action.CASE_A)
+
+    def _history_turns(self, state: TurnState) -> int:
+        return SUMMARY_HISTORY_TURNS if state.get("summary") else HISTORY_TURNS
+
+    def _is_conversation_turn(self, state: TurnState) -> bool:
+        return self.conversational and not state.get("summary")
+
+    def _conversation_reply(self, context: CaseContext, prompt: str, state: TurnState):
+        text = state.get("text", "")
+        messages = with_audit_feedback(
+            context.to_messages(prompt, text), state.get("audit_reasons") or []
+        )
+        purpose = context.case
+        return {
+            "reply": self.deps.llm.complete(messages, purpose=purpose),
+            "reply_kind": GENERAL,
+            "structured": None,
+            "attempt": state.get("attempt", 0) + 1,
+            "needs_audit": True,
+        }
 
     # ---------------------------------------------------------------------- laboral
     def laboral(self, state: TurnState) -> TurnState:
         text = state.get("text", "")
         with self.deps.session_factory() as session:
             context = build_laboral_context(
-                TenantRepository(session, state["user_id"]), current_text=text
+                TenantRepository(session, state["user_id"]),
+                current_text=text,
+                history_turns=self._history_turns(state),
+                now=self.deps.clock(),
             )
+        if self._is_conversation_turn(state):
+            return self._conversation_reply(context, LABORAL_CONVERSATION_PROMPT, state)
+        system = LABORAL_SYSTEM_PROMPT
+        if state.get("summary"):
+            system = f"{system} {SUMMARY_RULE}"
         messages = with_audit_feedback(
-            context.to_messages(LABORAL_SYSTEM_PROMPT, text), state.get("audit_reasons") or []
+            context.to_messages(system, text), state.get("audit_reasons") or []
         )
         answer = structured_or_none(self.deps.llm, messages, CaseAResponse, purpose="laboral")
         return {
@@ -180,12 +258,19 @@ class Nodes:
             return {"reply": replies.ACTIVE_GREETING_REPLY, "needs_audit": False}
         with self.deps.session_factory() as session:
             context = build_personal_context(
-                TenantRepository(session, state["user_id"]), current_text=text
+                TenantRepository(session, state["user_id"]),
+                current_text=text,
+                history_turns=self._history_turns(state),
             )
         reasons = state.get("audit_reasons") or []
         attempt = state.get("attempt", 0) + 1
+        if action == Action.CASE_B and self._is_conversation_turn(state):
+            return self._conversation_reply(context, PERSONAL_CONVERSATION_PROMPT, state)
         if action == Action.CASE_B:
-            messages = with_audit_feedback(context.to_messages(CASE_B_SYSTEM_PROMPT, text), reasons)
+            system = CASE_B_SYSTEM_PROMPT
+            if state.get("summary"):
+                system = f"{system} {SUMMARY_RULE}"
+            messages = with_audit_feedback(context.to_messages(system, text), reasons)
             answer = structured_or_none(self.deps.llm, messages, CaseBResponse, purpose="personal")
             return {
                 "reply": replies.render_case_b(answer) if answer else "",
@@ -207,6 +292,11 @@ class Nodes:
     # ---------------------------------------------------------------------- memoria
     def memoria(self, state: TurnState) -> TurnState:
         action = state.get("action")
+        if action == Action.STATUS_CHECK:
+            with self.deps.session_factory() as session:
+                fronts = TenantRepository(session, state["user_id"]).list_fronts()
+            reply = replies.status_check_reply(fronts, now=self.deps.clock())
+            return {"reply": reply, "needs_audit": False}
         if action in (Action.PROFILE, Action.FRONTS):
             with self.deps.session_factory() as session:
                 repo = TenantRepository(session, state["user_id"])
@@ -262,8 +352,14 @@ class Nodes:
         with self.deps.session_factory() as session:
             repo = TenantRepository(session, state["user_id"])
             fronts = repo.list_fronts()
-            build = build_laboral_context if kind == CASE_A else build_personal_context
-            context = build(repo, current_text=text)
+            # Same context the specialist saw (the node that wrote the draft decides).
+            turns = self._history_turns(state)
+            if state.get("route") == Target.LABORAL.value:
+                context = build_laboral_context(
+                    repo, current_text=text, history_turns=turns, now=self.deps.clock()
+                )
+            else:
+                context = build_personal_context(repo, current_text=text, history_turns=turns)
 
         codes = audit.deterministic_checks(
             kind=kind,

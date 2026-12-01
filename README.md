@@ -36,12 +36,14 @@ without flattering you.
 | 🧠 | **Living memory.** Tell it that a front started, changed or closed and it updates your active fronts, with a plain summary of exactly what changed. | ✅ |
 | ⏰ | **Reminders that never fail silently.** "Recuérdame X el martes a las 10" → asks for a missing date or time, notifies 1 hour before by default, refuses past dates and echoes the date in Spanish. Stored locally, sent once (conditional claims), retried with exponential backoff, caught up after downtime "(con retraso)". `/recordatorios` lists them with a short code, `/cancelar <código>` cancels one (never one that is already being sent). | ✅ |
 | 📊 | **Weekly digest** (configurable cron): active fronts by weight, pending chronicle proposals, reminders for the next 7 days and any reminder that could not be delivered. Deterministic template, sent once per week, retried on delivery failure and caught up at startup when the process was down at cron time. | ✅ |
-| 🔀 | **Deterministic orchestrator.** Commands (`/perfil`, `/frentes`, `/bitacora`, `/recordatorios`, `/cancelar`, `/ayuda`, `/saltar`), buttons and conversation states are routed without the LLM; only free text is classified, and each specialist gets a **minimal, whitelisted context**. | ✅ |
+| 💬 | **A real conversation, summary at the end.** Replies are short and build on what you said; no recap of your profile on every turn. The structured Case A/B blocks arrive when you close the topic, ask for the summary or send `/resumen` (`REPLY_STYLE=structured` brings back blocks on every turn). | ✅ |
+| 🚀 | **Knows what already works.** Projects in production count as achievements, not load; biases are raised only with evidence and as a question. `/estado` reviews each project and asks about unknown or stale ones, and adding a new project asks first whether another one was finished. | ✅ |
+| 🔀 | **Deterministic orchestrator.** Commands (`/perfil`, `/frentes`, `/estado`, `/resumen`, `/bitacora`, `/recordatorios`, `/cancelar`, `/ayuda`, `/saltar`), buttons and conversation states are routed without the LLM; only free text is classified, and each specialist gets a **minimal, whitelisted context**. | ✅ |
 | 🧑‍💼 | **Progressive onboarding:** a 4-question interview (role, active fronts, life priorities, cognitive style) or import of your own Markdown profile. | ✅ |
 | 🛡️ | **Auditor gate.** Every LLM reply passes deterministic checks (block shape, real fronts, no prompt leakage) and an LLM review of tone, grounding and injection obedience, with up to 2 retries and a safe fallback. | ✅ |
 | 🔐 | **Security first:** webhook secret, chat whitelist, tenant isolation, prompt-injection fencing, sanitized logs. | ✅ |
 | 🎙️ | **Voice notes, transcribed locally.** Speak instead of typing: Whisper runs on your own server (audio never stored or sent to the cloud), the transcript is handled exactly like text and the reply shows what was understood. Anything that is not text or voice gets a short explanation instead of silence. | ✅ |
-| 🔊 | **It talks back.** Send a voice note and the answer arrives **spoken** (local Piper voice, Spanish) with the full text below it to re-read the blocks. Emojis and Markdown are cleaned before speaking; if the voice fails, you still get the text. Text messages stay text. | ✅ |
+| 🔊 | **It talks back.** Send a voice note and the answer arrives **spoken** (local Piper voice, or a natural Google Chirp 3 HD voice with `TTS_PROVIDER=google`) with the full text below it to re-read the blocks. Emojis and Markdown are cleaned before speaking; if the voice fails, you still get the text. Text messages stay text. | ✅ |
 | ⚡ | **Async webhooks:** n8n gets `200` instantly; replies are pushed back, with retries and idempotency. | ✅ |
 
 ## 🗣️ Talk to it
@@ -144,6 +146,7 @@ docs/               # configuration, profile template (docs/private/ is git-igno
 - [x] **Phase 8** — Private profile imported into the server database (no restart from zero)
 - [x] **Phase 9** — Voice input: local Whisper transcription, unsupported-message replies
 - [x] **Phase 10** — Voice output: spoken replies to voice notes (local Piper TTS, MP3 via n8n `sendAudio`) + direct-access guide
+- [x] **Phase 11** — Conversation mode with end-of-topic summary, project-status awareness (`/estado`, new-project check), encouraging sparring tone, Google Cloud TTS voice
 
 ## 🧪 Engineering method
 

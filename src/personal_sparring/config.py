@@ -17,7 +17,8 @@ _CHAT_ID = re.compile(r"-?[0-9]+", re.ASCII)
 
 LLMProvider = Literal["anthropic", "gemini", "openrouter", "openai", "ollama", "fake"]
 STTProvider = Literal["faster_whisper", "fake", "none"]
-TTSProvider = Literal["piper", "fake", "none"]
+TTSProvider = Literal["piper", "google", "fake", "none"]
+ReplyStyle = Literal["conversation", "structured"]
 
 
 class Settings(BaseSettings):
@@ -47,6 +48,9 @@ class Settings(BaseSettings):
     openrouter_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
     ollama_base_url: str = "http://localhost:11434"
+    # "conversation": short, flowing replies; the Case A/B blocks only come as the summary
+    # (/resumen, an explicit request or a closed topic). "structured": blocks every turn.
+    reply_style: ReplyStyle = "conversation"
 
     # --- Outbound (n8n) ---
     n8n_outbound_webhook_url: str | None = None
@@ -73,6 +77,12 @@ class Settings(BaseSettings):
     # Speaker of a multi-speaker voice (e.g. es_ES-sharvard-medium: 0 = M, 1 = F); unset for
     # single-speaker voices.
     piper_speaker_id: int | None = Field(default=None, ge=0)
+    # Google Cloud Text-to-Speech (TTS_PROVIDER=google): API key and voice name; the
+    # language code is taken from the voice name ("es-ES-Chirp3-HD-Aoede" -> "es-ES").
+    google_tts_api_key: SecretStr | None = None
+    google_tts_voice: str = Field(
+        default="es-ES-Chirp3-HD-Aoede", pattern=r"^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9-]+$"
+    )
     # When set, spoken replies are sent by the API as Telegram voice notes (sendVoice,
     # OGG/Opus); n8n's Telegram node has no sendVoice. Unset: MP3 audio file via n8n.
     telegram_bot_token: SecretStr | None = None
