@@ -166,8 +166,17 @@ def test_personal_context_truncates_long_profile_fields(session):
     )
     data = build_personal_context(repo, current_text="").data
     assert 0 < len(data["cognitive_style"]) <= 1500
-    assert 0 < len(data["relational_dynamics"]) <= 1500
-    assert 0 < len(data["life_priorities"]) <= 800
+    assert 0 < len(data["relational_dynamics"]) <= 2500
+    assert 0 < len(data["life_priorities"]) <= 2000
+
+
+def test_personal_context_keeps_realistic_profile_fields_whole(session):
+    # An imported profile has ~1.4k chars of priorities and ~2.2k of dynamics (S1a).
+    repo = make_user(session, 605)
+    repo.upsert_profile(relational_dynamics="r" * 2300, life_priorities="p" * 1800)
+    data = build_personal_context(repo, current_text="").data
+    assert data["relational_dynamics"] == "r" * 2300
+    assert data["life_priorities"] == "p" * 1800
 
 
 def test_empty_profile_yields_empty_but_valid_context(session):
