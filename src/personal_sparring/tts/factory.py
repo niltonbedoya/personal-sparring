@@ -1,0 +1,15 @@
+"""Build the configured text-to-speech engine (no voice is loaded here)."""
+
+from __future__ import annotations
+
+from personal_sparring.config import Settings
+from personal_sparring.tts.base import FakeSynthesizer, Synthesizer, UnavailableSynthesizer
+from personal_sparring.tts.piper_client import PiperSynthesizer
+
+
+def build_synthesizer(settings: Settings) -> Synthesizer:
+    if settings.tts_provider == "fake":
+        return FakeSynthesizer()
+    if settings.tts_provider == "none":
+        return UnavailableSynthesizer()
+    return PiperSynthesizer(voice_name=settings.piper_voice, voice_dir=settings.piper_voice_dir)
