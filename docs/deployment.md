@@ -88,9 +88,20 @@ Create `apps/personal-sparring/.env` on the server (see [configuration.md](confi
 
 ## Spoken replies
 
-- When you send a voice note, the reply comes back as an **audio message (MP3) followed by
-  the full text**, so the structured blocks can be re-read. Text messages keep text-only
-  replies.
+- When you send a voice note, the reply comes back as **audio followed by the full text**,
+  so the structured blocks can be re-read. Text messages keep text-only replies.
+- With `TELEGRAM_BOT_TOKEN` set in the server `.env`, the audio is a **voice note**
+  (OGG/Opus, `sendVoice`) sent by the API itself, then the text goes through n8n. This is
+  the only message that bypasses n8n: its Telegram node has no `sendVoice`, and an MP3
+  audio file joins the client's music playlist (Telegram auto-plays older audios when one
+  ends). If the voice note fails, the text is still sent and `voice.delivery` logs
+  `failed` with the error type only. Without the token, n8n sends an MP3 (`sendAudio`).
+  To add it without printing it, paste it at the prompt:
+
+  ```bash
+  read -rs TOKEN && printf 'TELEGRAM_BOT_TOKEN=%s\n' "$TOKEN" >> .env && unset TOKEN
+  docker compose up -d --no-build
+  ```
 - The voice is synthesized locally with Piper (`es_ES-davefx-medium`, Spanish), baked into the
   image under `/opt/piper-voices` (~60 MB) and loaded in the background at startup. The text
   never leaves the server for synthesis; nothing is stored. Syntheses run one at a time.

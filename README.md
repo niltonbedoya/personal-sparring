@@ -41,7 +41,7 @@ without flattering you.
 | 🛡️ | **Auditor gate.** Every LLM reply passes deterministic checks (block shape, real fronts, no prompt leakage) and an LLM review of tone, grounding and injection obedience, with up to 2 retries and a safe fallback. | ✅ |
 | 🔐 | **Security first:** webhook secret, chat whitelist, tenant isolation, prompt-injection fencing, sanitized logs. | ✅ |
 | 🎙️ | **Voice notes, transcribed locally.** Speak instead of typing: Whisper runs on your own server (audio never stored or sent to the cloud), the transcript is handled exactly like text and the reply shows what was understood. Anything that is not text or voice gets a short explanation instead of silence. | ✅ |
-| 🔊 | **It talks back.** Send a voice note and the answer arrives **spoken** (local Piper voice, Spanish) with the full text below it to re-read the blocks. Emojis and Markdown are cleaned before speaking; if the voice fails, you still get the text. Text messages stay text. | ✅ |
+| 🔊 | **It talks back.** Send a voice note and the answer arrives **spoken** (local Piper voice, Spanish), as a Telegram voice note when `TELEGRAM_BOT_TOKEN` is set, with the full text below it to re-read the blocks. Emojis and Markdown are cleaned before speaking; if the voice fails, you still get the text. Text messages stay text. | ✅ |
 | ⚡ | **Async webhooks:** n8n gets `200` instantly; replies are pushed back, with retries and idempotency. | ✅ |
 
 ## 🗣️ Talk to it

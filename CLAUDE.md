@@ -40,10 +40,15 @@ Architecture decisions are persisted in **Engram** (project `personal-sparring`)
 Telegram ⇄ n8n (connector only) ⇄ FastAPI (auth + whitelist) ⇄ LangGraph core ⇄ SQLite (local)
                                           │
                                      APScheduler ──► n8n outbound webhook ──► Telegram
+                                          │
+                  spoken replies (optional) ──► Telegram Bot API sendVoice
 ```
 
 - **Python core** owns all business logic, multi-agent orchestration, reminder engine, and persistence.
 - **n8n** is a pure webhook gateway. No business logic in n8n.
+- **Single exception:** with `TELEGRAM_BOT_TOKEN` set, the API posts spoken replies to
+  Telegram's `sendVoice` itself (n8n's Telegram node has no `sendVoice`). The text of the
+  same reply, and everything else, still goes through n8n.
 - **Persistence** is local SQLite (`data/sparring_local.db`) via SQLModel; migratable to PostgreSQL
   through `DATABASE_URL`. LangGraph checkpointing also uses local SQLite.
 - Hexagonal style: domain and graph logic depend on ports (LLM, repositories, clock, notifier),
