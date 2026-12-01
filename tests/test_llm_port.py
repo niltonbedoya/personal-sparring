@@ -143,3 +143,34 @@ def test_litellm_redacts_messages_in_exceptions():
     import litellm
 
     assert litellm.redact_messages_in_exceptions is True
+
+
+def _capture_completion(monkeypatch) -> dict:
+    captured: dict = {}
+
+    def fake_completion(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))])
+
+    monkeypatch.setattr("personal_sparring.llm.litellm_client.litellm.completion", fake_completion)
+    return captured
+
+
+def test_litellm_client_omits_temperature_by_default(monkeypatch):
+    # Some models (e.g. claude-sonnet-5-5) reject any temperature but 1: by default the
+    # provider's own default is used and no temperature is sent.
+    captured = _capture_completion(monkeypatch)
+    client = LiteLLMClient(settings_for(llm_provider="anthropic", anthropic_api_key="sk-ant-k"))
+    client.complete([Message("user", "u")], purpose="x")
+    assert "temperature" not in captured
+    assert settings_for().llm_temperature is None
+
+
+def test_litellm_client_sends_explicit_temperature_and_drops_unsupported_params(monkeypatch):
+    captured = _capture_completion(monkeypatch)
+    settings = settings_for(
+        llm_provider="anthropic", anthropic_api_key="sk-ant-k", llm_temperature=0.3
+    )
+    LiteLLMClient(settings).complete([Message("user", "u")], purpose="x")
+    assert captured["temperature"] == 0.3
+    assert captured["drop_params"] is True

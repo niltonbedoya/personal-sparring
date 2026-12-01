@@ -15,6 +15,17 @@ ALLOWED_CHAT = 1001
 OTHER_ALLOWED_CHAT = 1002
 
 
+@pytest.fixture(autouse=True)
+def _isolated_settings_env(monkeypatch):
+    """Keep tests independent from the developer's environment.
+
+    Importing litellm loads the working directory's `.env` into `os.environ`, so a local
+    `.env` (e.g. with ANTHROPIC_API_KEY) would otherwise leak into `Settings`.
+    """
+    for name in Settings.model_fields:
+        monkeypatch.delenv(name.upper(), raising=False)
+
+
 @pytest.fixture
 def settings(tmp_path) -> Settings:
     return Settings(
