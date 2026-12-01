@@ -48,7 +48,10 @@ ssh "$DEPLOY_HOST" "mkdir -p '$DEPLOY_DIR' && cd '$DEPLOY_DIR' && \
 git archive --format=tar "$SHA" | ssh "$DEPLOY_HOST" "tar -x -C '$DEPLOY_DIR'"
 ssh "$DEPLOY_HOST" "cd '$DEPLOY_DIR' && echo '$SHA' > REVISION && test -f .env || { echo 'missing .env on server' >&2; exit 1; }"
 
-ssh "$DEPLOY_HOST" "cd '$DEPLOY_DIR' && API_PORT='$API_PORT' docker compose up -d --build --remove-orphans"
+# Classic builder on purpose: BuildKit does not reuse the classic layer cache, so `compose up
+# --build` re-downloaded the Whisper model and Piper voice (~550 MB) on every deploy. Those
+# layers come before the code, so a code-only change reuses them and downloads nothing.
+ssh "$DEPLOY_HOST" "cd '$DEPLOY_DIR' && DOCKER_BUILDKIT=0 docker build -t personal-sparring:local . &&   API_PORT='$API_PORT' docker compose up -d --no-build --remove-orphans"
 
 echo "==> Waiting for health check"
 ssh "$DEPLOY_HOST" "for i in \$(seq 1 30); do \
