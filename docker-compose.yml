@@ -12,6 +12,9 @@ services:
     environment:
       DATABASE_URL: sqlite:////app/data/sparring_local.db
       CHECKPOINT_DB_PATH: /app/data/checkpoints.db
+      # The Whisper model baked into the image (see Dockerfile); never downloaded at runtime.
+      WHISPER_MODEL_DIR: /opt/whisper-models
+      HF_HUB_OFFLINE: "1"
       # The root filesystem is read-only: give libraries a writable HOME for caches.
       HOME: /tmp
     volumes:

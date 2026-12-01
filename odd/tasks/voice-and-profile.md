@@ -22,8 +22,8 @@ User quotes are verbatim (Spanish). Decisions taken under the user's standing de
 |----|-------|-------|--------|----------|
 | T1 | S1a | inline | done | RED observed on base (1 failing test), GREEN 588 passed |
 | T2 | S1b | inline (private file, not versioned) | done | parsed cognitive_style 501 chars, relational 2223 (cap raised to 2500) |
-| T3 | S1 | inline (server ops) | pending | |
-| T4 | S2, S5 | delegated writer (context backstop) | pending | |
+| T3 | S1 | inline (server ops) | done | PR #10 merged+deployed (71d5bd0); DB backup ~/backups/personal-sparring (integrity ok); stdin import: fronts=7 biases=2 chronicle=4, cognitive_style 501 chars, state ACTIVE |
+| T4 | S2, S5 | delegated writer (context backstop) | done (PR #11; RDD approved; advisories fixed locally, not pushed) | 7170992 STT port, be12409 unsupported reply, e62c43c voice webhook + n8n, ad0d3f3 Docker model bake; RED observed per rule (stt 26, unsupported 5, voice form 11, voice webhook 35, n8n 3, docker 2); GREEN 663 passed, 6 skipped; ruff clean; tiny model baked+loaded offline via the Dockerfile command; advisories a73d894 (decode cap, chat order, VOICE_MAX_PENDING, 413 tests) + e83d0fe (known limits): RED 6 failing, 413 tests mutation-checked; GREEN 671 passed, 6 skipped |
 | T5 | S3, S4 | delegated writer (context backstop) | pending | |
 
 ## Log
@@ -32,3 +32,5 @@ User quotes are verbatim (Spanish). Decisions taken under the user's standing de
 - **L2 (2026-12-01)** — Voice requests: "lo que no veo es como poder mandar mesajes de voz"; "pero debe haber una manera para que yo tener un acceso a directo a hablarle, lo que haga inernamente de trasncribir me parece bien, pero cuando responda que me lo diga en voz, es posoble?"
 - **L3 (2026-12-01)** — Plan approved: "muy bien igual que antes, no pares y toma las decisiones que consideres mas recomendadas."
 - **L4** — Research: importer dry-run on the private profile: 7 fronts, 2 biases, 4 chronicle entries; cognitive style empty; life priorities/relational dynamics exceed caps (800/1500). Server: i7-4578U 2C/4T AVX2, 15 GiB RAM. n8n 2.36.8 Telegram node: `sendAudio`, file download, no `sendVoice`; credential cannot be reused by HTTP Request (token in URL path).
+- **L5 (2026-12-01)** — T4 evidence from the server benchmark: faster-whisper 1.2.1 decoder breaks on PyAV 19 (`metadata_errors`), so the adapter decodes with PyAV to mono 16 kHz float32; `small` int8 loads ~15 s, ~2.1x realtime; model warmed in a background thread at startup.
+- **L6 (2026-12-01)** — RDD advisories fixed: R1-001 decoding stops past VOICE_MAX_SECONDS + 1 s (AudioTooLongError -> "too long" reply); R4-003 a voice turn holds the chat's re-entrant turn lock from transcription to delivery; R4-002/R3 VOICE_MAX_PENDING (default 3) answers "Tengo varias notas de voz en cola; dame un momento y vuelve a enviarla."; R3 413 paths pinned (declared and streamed). Known limits documented: in-flight note lost on restart (R4-001), model fetched by name without revision pin (R1-002), non-message updates not subscribed (R3-unsupported-route).

@@ -17,6 +17,10 @@ dependencies = [
     "langgraph-checkpoint-sqlite>=2.0",
     "litellm>=1.50",
     "apscheduler>=3.10,<4",
+    "faster-whisper>=1.2.1",
+    "python-multipart>=0.0.34",
+    "av>=19.0.2",
+    "numpy>=2.5.5",
 ]
 
 [dependency-groups]

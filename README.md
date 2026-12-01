@@ -40,6 +40,7 @@ without flattering you.
 | 🧑‍💼 | **Progressive onboarding:** a 4-question interview (role, active fronts, life priorities, cognitive style) or import of your own Markdown profile. | ✅ |
 | 🛡️ | **Auditor gate.** Every LLM reply passes deterministic checks (block shape, real fronts, no prompt leakage) and an LLM review of tone, grounding and injection obedience, with up to 2 retries and a safe fallback. | ✅ |
 | 🔐 | **Security first:** webhook secret, chat whitelist, tenant isolation, prompt-injection fencing, sanitized logs. | ✅ |
+| 🎙️ | **Voice notes, transcribed locally.** Speak instead of typing: Whisper runs on your own server (audio never stored or sent to the cloud), the transcript is handled exactly like text and the reply shows what was understood. Anything that is not text or voice gets a short explanation instead of silence. | ✅ |
 | ⚡ | **Async webhooks:** n8n gets `200` instantly; replies are pushed back, with retries and idempotency. | ✅ |
 
 ## 🏗️ Architecture
@@ -110,6 +111,7 @@ src/personal_sparring/
 ├── domain/         # SQLModel tables, enums, clock
 ├── persistence/    # tenant-scoped repositories (always filtered by user_id)
 ├── observability/  # structured, sanitized JSON logs
+├── stt/            # speech-to-text port + local faster-whisper adapter (voice notes)
 ├── notifier.py     # authenticated outbound delivery to n8n
 ├── service.py      # application layer: webhook -> graph -> reply
 └── profile_import.py
@@ -128,6 +130,8 @@ docs/               # configuration, profile template (docs/private/ is git-igno
 - [x] **Phase 5** — Memory: chronicle proposals with explicit confirmation, front changes from conversation
 - [x] **Phase 6** — Reminders engine (extraction, dispatcher with backoff and catch-up) & weekly digest
 - [x] **Phase 7** — Deployment to the test server (Docker, CD, smoke test); real-usage test pending your bot, keys and webhook exposure
+- [x] **Phase 8** — Private profile imported into the server database (no restart from zero)
+- [x] **Phase 9** — Voice input: local Whisper transcription, unsupported-message replies
 
 ## 🧪 Engineering method
 

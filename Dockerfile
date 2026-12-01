@@ -15,6 +15,18 @@ WORKDIR /app
 # Dependencies first (cached layer), then the project itself.
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --locked --no-dev --no-install-project
+
+# Bake the Whisper model into the image (before the code, so code changes reuse this layer):
+# the runtime container is read-only and transcribes offline. `small` adds ~470 MB.
+ARG WHISPER_MODEL=small
+ENV WHISPER_MODEL=${WHISPER_MODEL} \
+    WHISPER_MODEL_DIR=/opt/whisper-models
+RUN /app/.venv/bin/python -c "import os; from faster_whisper.utils import download_model; name = os.environ['WHISPER_MODEL']; download_model(name, output_dir=os.path.join(os.environ['WHISPER_MODEL_DIR'], name))" \
+    && rm -rf /root/.cache/huggingface \
+    && chmod -R a+rX "$WHISPER_MODEL_DIR"
+# Never reach the Hugging Face Hub at runtime.
+ENV HF_HUB_OFFLINE=1
+
 COPY src ./src
 COPY scripts ./scripts
 RUN uv sync --locked --no-dev

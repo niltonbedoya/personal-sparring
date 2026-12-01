@@ -91,6 +91,143 @@
     },
     {
       "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ !!($json.message && $json.message.voice) }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "name": "Has voice?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        720,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "fileId": "={{ $json.message.voice.file_id }}",
+        "download": true,
+        "additionalFields": {}
+      },
+      "name": "Download voice",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        960,
+        500
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_ME",
+          "name": "Telegram personal-sparring bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://personal-sparring-api:8000/webhook/voice",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formData",
+              "name": "update_id",
+              "value": "={{ $('Telegram Trigger').item.json.update_id }}"
+            },
+            {
+              "parameterType": "formData",
+              "name": "chat_id",
+              "value": "={{ $('Telegram Trigger').item.json.message.chat.id }}"
+            },
+            {
+              "parameterType": "formData",
+              "name": "message_id",
+              "value": "={{ $('Telegram Trigger').item.json.message.message_id }}"
+            },
+            {
+              "parameterType": "formData",
+              "name": "date",
+              "value": "={{ $('Telegram Trigger').item.json.message.date }}"
+            },
+            {
+              "parameterType": "formData",
+              "name": "duration",
+              "value": "={{ $('Telegram Trigger').item.json.message.voice.duration }}"
+            },
+            {
+              "parameterType": "formData",
+              "name": "mime_type",
+              "value": "={{ $('Telegram Trigger').item.json.message.voice.mime_type || 'audio/ogg' }}"
+            },
+            {
+              "parameterType": "formData",
+              "name": "from_name",
+              "value": "={{ $('Telegram Trigger').item.json.message.from.first_name }}"
+            },
+            {
+              "parameterType": "formBinaryData",
+              "name": "audio",
+              "inputDataFieldName": "data"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "name": "Forward voice to API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        500
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "personal-sparring inbound secret"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://personal-sparring-api:8000/webhook/unsupported",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ update_id: $json.update_id, chat_id: $json.message.chat.id, message_id: $json.message.message_id }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "name": "Forward unsupported to API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        620
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "personal-sparring inbound secret"
+        }
+      }
+    },
+    {
+      "parameters": {
         "method": "POST",
         "url": "http://personal-sparring-api:8000/webhook/callback",
         "authentication": "genericCredentialType",
@@ -328,7 +465,42 @@
             "index": 0
           }
         ],
-        []
+        [
+          {
+            "node": "Has voice?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has voice?": {
+      "main": [
+        [
+          {
+            "node": "Download voice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Forward unsupported to API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download voice": {
+      "main": [
+        [
+          {
+            "node": "Forward voice to API",
+            "type": "main",
+            "index": 0
+          }
+        ]
       ]
     },
     "Forward button to API": {
