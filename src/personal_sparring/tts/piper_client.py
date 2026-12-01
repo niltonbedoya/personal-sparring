@@ -60,10 +60,12 @@ class PiperSynthesizer:
         *,
         voice_name: str,
         voice_dir: str,
+        speaker_id: int | None = None,
         voice_loader: VoiceLoader | None = None,
     ) -> None:
         self.voice_name = voice_name
         self.voice_dir = voice_dir
+        self.speaker_id = speaker_id
         self._loader = voice_loader or _load_piper_voice
         self._voice: Any = None
         self._lock = threading.Lock()
@@ -102,13 +104,20 @@ class PiperSynthesizer:
         thread.start()
         return thread
 
+    def _synthesis_options(self) -> dict[str, Any]:
+        if self.speaker_id is None:
+            return {}
+        from piper.config import SynthesisConfig  # only needed for multi-speaker voices
+
+        return {"syn_config": SynthesisConfig(speaker_id=self.speaker_id)}
+
     def synthesize(self, text: str) -> bytes:
         with self._lock:
             voice = self._ensure_voice()
             buffer = io.BytesIO()
             try:
                 with wave.open(buffer, "wb") as wav:
-                    voice.synthesize_wav(text, wav)
+                    voice.synthesize_wav(text, wav, **self._synthesis_options())
             except Exception as exc:  # noqa: BLE001 - inference errors
                 # Only the type: error messages could echo the text.
                 raise SynthesisError(f"synthesis failed ({type(exc).__name__})") from None

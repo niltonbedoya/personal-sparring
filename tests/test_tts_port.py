@@ -100,6 +100,7 @@ def test_tts_settings_read_from_environment(monkeypatch):
         {"piper_voice_dir": ""},
         {"tts_max_chars": 99},
         {"tts_timeout_seconds": 0},
+        {"piper_speaker_id": -1},
     ],
 )
 def test_invalid_tts_settings_are_rejected(overrides):
@@ -128,6 +129,12 @@ def test_factory_default_builds_piper_lazily_from_settings(tmp_path):
     assert isinstance(synthesizer, PiperSynthesizer)
     assert (synthesizer.voice_name, synthesizer.voice_dir) == ("es_ES-x-low", str(tmp_path))
     assert synthesizer.loaded is False  # nothing loaded at startup
+    assert synthesizer.speaker_id is None  # single-speaker voices need no speaker
+
+
+def test_factory_passes_the_configured_speaker_to_piper(tmp_path):
+    settings = settings_for(piper_voice_dir=str(tmp_path), piper_speaker_id=1)
+    assert build_synthesizer(settings).speaker_id == 1
 
 
 # ---------------------------------------------------------- FakeSynthesizer
@@ -237,6 +244,7 @@ class FakePiperVoice:
         self.delay = delay
         self.fail = fail
         self.texts: list[str] = []
+        self.calls_kwargs: list[dict] = []
         self.active = 0
         self.max_active = 0
         self._guard = threading.Lock()
@@ -247,6 +255,7 @@ class FakePiperVoice:
             self.max_active = max(self.max_active, self.active)
         try:
             self.texts.append(text)
+            self.calls_kwargs.append(kwargs)
             time.sleep(self.delay)
             if self.fail:
                 raise RuntimeError(f"onnx failure on {text}")
@@ -285,6 +294,26 @@ def test_piper_loads_the_voice_once_from_the_voice_dir_and_returns_mp3(tmp_path)
     assert voice.texts == ["Hola", "Adiós"]
     assert mp3_duration(first) == pytest.approx(0.25, abs=0.1)
     assert piper.loaded is True
+
+
+def test_piper_without_speaker_calls_the_voice_as_before(tmp_path):
+    voice = FakePiperVoice()
+    make_piper(voice_files(tmp_path), voice, []).synthesize("Hola")
+    assert voice.calls_kwargs == [{}]
+
+
+def test_piper_speaks_with_the_configured_speaker(tmp_path):
+    voice = FakePiperVoice()
+    piper = PiperSynthesizer(
+        voice_name="es_ES-davefx-medium",
+        voice_dir=str(voice_files(tmp_path)),
+        speaker_id=1,
+        voice_loader=lambda path: voice,
+    )
+    audio = piper.synthesize("Hola")
+    assert mp3_duration(audio) == pytest.approx(0.25, abs=0.1)
+    [kwargs] = voice.calls_kwargs
+    assert kwargs["syn_config"].speaker_id == 1
 
 
 def test_piper_without_voice_files_is_unavailable(tmp_path):
