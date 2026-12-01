@@ -58,6 +58,10 @@ HELP_REPLY = (
     "/frentes — tus frentes activos\n"
     "/estado — repasar cómo va cada proyecto\n"
     "/resumen — resumen estructurado de lo que hemos hablado\n"
+    "/memoria — lo que recuerdo de trabajo y de lo personal\n"
+    "/pendientes — tus pendientes abiertos\n"
+    "/hecho <código> — marcar un pendiente como hecho\n"
+    "/olvidar <código> o /olvidar todo — borrar memoria\n"
     "/bitacora — proponer una entrada de bitácora\n"
     "/recordatorios — tus recordatorios pendientes\n"
     "/cancelar <código> — cancelar un recordatorio\n"
@@ -407,6 +411,11 @@ def _fold(text: str) -> str:
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
 
 
+def fold_title(text: str) -> str:
+    """Comparable form of a memory title (case, accents and spacing ignored)."""
+    return " ".join(_fold(text).split())
+
+
 def is_running(front: ActiveFront) -> bool:
     """The status says the front already works (in production, in use, finished...)."""
     return bool(_RUNNING.search(" ".join(_fold(front.status).split())))
@@ -461,3 +470,89 @@ def new_front_question(added: list[str], open_fronts: list[ActiveFront]) -> str:
         f"🤔 Antes de lanzarte con {new}: ¿has terminado o puesto en marcha alguno de "
         f"estos? {names}. Si alguno ya funciona, dímelo y lo marco como en producción."
     )
+
+
+# --------------------------------------------------------------- structured memory (S18)
+MEMORY_CODE_CHARS = 6
+MEMORY_SECTION_LIMIT = 6
+MEMORY_TITLE_MAX_CHARS = 80
+
+MEMORY_EMPTY_REPLY = (
+    "🧠 Todavía no he guardado nada de nuestras conversaciones. Cada pocos mensajes apunto "
+    "los temas, decisiones y pendientes, separando trabajo y vida personal."
+)
+PENDING_EMPTY_REPLY = "✅ No tienes pendientes abiertos."
+MEMORY_FOOTER = (
+    "/hecho <código> marca un pendiente como hecho · /olvidar <código> borra un elemento · "
+    "/olvidar todo borra toda la memoria"
+)
+PENDING_DONE_USAGE_REPLY = (
+    "Usa /hecho <código> con el código entre corchetes que aparece en /pendientes."
+)
+MEMORY_FORGET_USAGE_REPLY = (
+    "Usa /olvidar <código> para borrar un elemento de /memoria, o /olvidar todo para "
+    "borrar toda la memoria (tu perfil, frentes y bitácora no se tocan)."
+)
+MEMORY_NOT_FOUND_REPLY = "No encuentro ese elemento. Mira los códigos con /memoria o /pendientes."
+MEMORY_AMBIGUOUS_REPLY = (
+    "Ese código coincide con varios elementos. Escribe el código completo de /memoria."
+)
+PENDING_NOT_OPEN_REPLY = "Ese elemento no es un pendiente abierto."
+PENDING_DONE_REPLY = "✅ Hecho: «{title}». ¡Uno menos!"
+MEMORY_FORGOTTEN_REPLY = "🗑️ Olvidado: «{title}»."
+MEMORY_ALL_FORGOTTEN_REPLY = (
+    "🗑️ He olvidado {count} elementos de memoria. Tu perfil, frentes y bitácora siguen igual."
+)
+
+_DOMAIN_HEADINGS = {"laboral": "💼 Trabajo", "personal": "🧡 Personal"}
+_KIND_SECTIONS = (("pendiente", "Pendientes"), ("decision", "Decisiones"), ("tema", "Temas"))
+
+
+def memory_code(item_id: str) -> str:
+    return item_id[:MEMORY_CODE_CHARS]
+
+
+def _memory_line(item, front_names: dict[str, str], titles: dict[str, str]) -> str:
+    title = item.title.strip()
+    if len(title) > MEMORY_TITLE_MAX_CHARS:
+        title = title[: MEMORY_TITLE_MAX_CHARS - 1] + "…"
+    extras = []
+    if item.front_id and item.front_id in front_names:
+        extras.append(front_names[item.front_id])
+    if item.person:
+        extras.append(item.person)
+    line = f"• [{memory_code(item.id)}] {title}"
+    if extras:
+        line += f" ({', '.join(extras)})"
+    if item.related_id and item.related_id in titles:
+        line += f" ↔ {titles[item.related_id]}"
+    return line
+
+
+def memory_list_reply(items: list, fronts: list[ActiveFront], pending_only: bool = False) -> str:
+    """Deterministic `/memoria` (or `/pendientes`) listing, work and personal apart.
+
+    `items` are the user's memory items, newest first; done pending items are not shown.
+    """
+    visible = [i for i in items if not (i.kind == "pendiente" and i.status == "hecho")]
+    if pending_only:
+        visible = [i for i in visible if i.kind == "pendiente"]
+    if not visible:
+        return PENDING_EMPTY_REPLY if pending_only else MEMORY_EMPTY_REPLY
+    front_names = {front.id: front.name for front in fronts}
+    titles = {item.id: item.title for item in items}
+    lines = ["📌 Tus pendientes" if pending_only else "🧠 Lo que recuerdo"]
+    for domain, heading in _DOMAIN_HEADINGS.items():
+        mine = [i for i in visible if i.domain == domain]
+        if not mine:
+            continue
+        lines += ["", heading]
+        for kind, label in _KIND_SECTIONS:
+            section = [i for i in mine if i.kind == kind][:MEMORY_SECTION_LIMIT]
+            if not section:
+                continue
+            if not pending_only:
+                lines.append(f"{label}:")
+            lines += [_memory_line(i, front_names, titles) for i in section]
+    lines += ["", MEMORY_FOOTER]
+    return "\n".join(lines)

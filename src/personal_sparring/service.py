@@ -21,6 +21,7 @@ from personal_sparring.api.schemas import (
     InboundVoice,
 )
 from personal_sparring.config import Settings
+from personal_sparring.consolidation import MemoryConsolidator
 from personal_sparring.domain.models import ConversationState, InboundEvent
 from personal_sparring.graph.builder import FALLBACK_REPLY, GraphRunner
 from personal_sparring.graph.replies import (
@@ -98,6 +99,7 @@ class ConversationService:
         transcriber: Transcriber | None = None,
         synthesizer: Synthesizer | None = None,
         voice_sender: VoiceSender | None = None,
+        memory: MemoryConsolidator | None = None,
     ) -> None:
         self.engine = engine
         self.runner = runner
@@ -107,6 +109,8 @@ class ConversationService:
         self.synthesizer = synthesizer or UnavailableSynthesizer()
         # Set when the API sends spoken replies as Telegram voice notes itself.
         self.voice_sender = voice_sender
+        # Structured memory (S18): distilled after the reply is delivered, never before.
+        self.memory = memory
         # Re-entrant: a voice turn holds its chat's lock from transcription to delivery.
         self._locks: defaultdict[int, threading.RLock] = defaultdict(threading.RLock)
         self._locks_guard = threading.Lock()
@@ -321,6 +325,10 @@ class ConversationService:
             ),
             user_id=user_id,
         )
+        if self.memory is not None and user_id is not None:
+            # Under the chat lock, so two turns never distill the same messages.
+            with self._lock_for(chat_id):
+                self.memory.maybe_consolidate(user_id)
 
     def _synthesize(self, spoken: str) -> bytes:
         """Synthesize with `TTS_TIMEOUT_SECONDS`. Raises SynthesisBusyError without waiting

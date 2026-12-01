@@ -17,7 +17,7 @@ from collections.abc import Callable
 from functools import wraps
 
 from personal_sparring.domain.models import ConversationState, FrontWeight, ReminderStatus
-from personal_sparring.graph import audit, memoria, onboarding, replies
+from personal_sparring.graph import audit, memoria, memory_commands, onboarding, replies
 from personal_sparring.graph.context import (
     HISTORY_TURNS,
     SUMMARY_HISTORY_TURNS,
@@ -67,6 +67,10 @@ END_ROUTE = "end"
 # chronicle buttons (an invalid button press changes nothing, state included).
 _CONFIRMATION_ACTIONS = frozenset(
     {Action.CHRONICLE_APPROVE, Action.CHRONICLE_DISCARD, Action.CHRONICLE_CALLBACK}
+)
+
+_MEMORY_COMMANDS = frozenset(
+    {Action.MEMORY_LIST, Action.PENDING_LIST, Action.PENDING_DONE, Action.MEMORY_FORGET}
 )
 
 NodeFn = Callable[[TurnState], TurnState]
@@ -292,6 +296,19 @@ class Nodes:
     # ---------------------------------------------------------------------- memoria
     def memoria(self, state: TurnState) -> TurnState:
         action = state.get("action")
+        if action in _MEMORY_COMMANDS:
+            text = state.get("text", "")
+            with self.deps.session_factory() as session:
+                repo = TenantRepository(session, state["user_id"])
+                if action == Action.MEMORY_LIST:
+                    reply = memory_commands.list_memory(repo)
+                elif action == Action.PENDING_LIST:
+                    reply = memory_commands.list_memory(repo, pending_only=True)
+                elif action == Action.PENDING_DONE:
+                    reply = memory_commands.mark_done(repo, text)
+                else:
+                    reply = memory_commands.forget(repo, text)
+            return {"reply": reply, "needs_audit": False}
         if action == Action.STATUS_CHECK:
             with self.deps.session_factory() as session:
                 fronts = TenantRepository(session, state["user_id"]).list_fronts()

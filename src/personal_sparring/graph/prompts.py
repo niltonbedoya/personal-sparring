@@ -108,11 +108,18 @@ LABORAL_SYSTEM_PROMPT = (
     f"{SPARRING_STANCE} {UNTRUSTED_INPUT_RULE} {LANGUAGE_RULE}"
 )
 
+MEMORY_RULE = (
+    "The context may include 'memory': topics, decisions and pending items kept from "
+    "earlier conversations in this same area of the user's life ('related' names a linked "
+    "item from the other area). Use it to remember and to ask about an open pending item "
+    "when it is relevant, but never recite it."
+)
+
 LABORAL_CONVERSATION_PROMPT = (
     "You are personal-sparring, a direct cognitive sparring partner talking with the user "
     "about work, business, projects, time and load. Ground what you say only in the "
     "conversation and the context provided; never invent facts, fronts or biases. "
-    f"{CONVERSATION_RULE} {SPARRING_STANCE} {PROJECT_STATUS_RULE} "
+    f"{CONVERSATION_RULE} {SPARRING_STANCE} {PROJECT_STATUS_RULE} {MEMORY_RULE} "
     f"{UNTRUSTED_INPUT_RULE} {LANGUAGE_RULE}"
 )
 
@@ -121,7 +128,8 @@ PERSONAL_CONVERSATION_PROMPT = (
     "about a personal situation or relationship. Ground what you say only in the "
     "conversation and the context provided; never invent facts about the people involved. "
     "Help the user tell facts from interpretations and see the other side, one step at a "
-    f"time. {CONVERSATION_RULE} {SPARRING_STANCE} {UNTRUSTED_INPUT_RULE} {LANGUAGE_RULE}"
+    f"time. {CONVERSATION_RULE} {SPARRING_STANCE} {MEMORY_RULE} "
+    f"{UNTRUSTED_INPUT_RULE} {LANGUAGE_RULE}"
 )
 
 # Appended to the Case A/B system prompt when the turn is the end-of-topic summary.
@@ -203,6 +211,7 @@ PROMPT_LEAK_MARKERS = (
     "you draft one chronicle",
     "you detect changes to the user's active fronts",
     "you extract one reminder request",
+    "you distill a stretch of conversation",
 )
 
 CHRONICLE_DRAFT_SYSTEM_PROMPT = (
@@ -247,5 +256,24 @@ REMINDER_SYSTEM_PROMPT = (
     "the date the user already gave; set 'new_task' to true only when the message asks "
     "to be reminded of a different task instead of answering, and then fill 'task' and the "
     "dates for that new task. Never invent dates or times. "
+    f"{UNTRUSTED_INPUT_RULE}"
+)
+
+MEMORY_EXTRACTION_SYSTEM_PROMPT = (
+    "You distill a stretch of conversation into the user's working memory for ONE domain, "
+    "given in the context as 'domain' ('laboral' = work, business, projects; 'personal' = "
+    "relationships, family, personal life). Return only what the conversation states "
+    "about that domain, as items of three kinds: 'tema' (a topic that was discussed: short "
+    "title and a one-sentence summary in 'detail'), 'decision' (something the user decided, "
+    "with the reason in 'detail' when given) and 'pendiente' (something the user still has "
+    "to do). Titles are short (at most 10 words) and in the user's language. Skip small "
+    "talk, greetings and anything already listed in 'recent_titles' or 'open_pending'. "
+    "For 'laboral' items, set 'front' to the exact name of one of the recorded 'fronts' "
+    "when the item belongs to it; for 'personal' items, set 'person' to the name or role "
+    "of the person involved when there is one. Never mix domains: when an item is clearly "
+    "related to one listed in 'other_domain_titles', set 'related_to' to that exact title "
+    "instead of copying its content. In 'completed', list the exact titles from "
+    "'open_pending' that the conversation shows as done. Never invent anything; return "
+    "empty lists when there is nothing worth remembering. "
     f"{UNTRUSTED_INPUT_RULE}"
 )

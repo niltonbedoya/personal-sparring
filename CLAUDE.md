@@ -120,6 +120,16 @@ closed topic). With `REPLY_STYLE=structured` they are produced on every turn.
   (Telegram inline buttons `Guardar` / `Descartar`).
 - **Inviolable:** nothing is written to `chronicle_entries` without prior user approval.
 
+### 6.4b Structured working memory
+- Every `MEMORY_EVERY_MESSAGES` conversational messages (after the reply is delivered), the
+  LLM distills topics (`tema`), decisions (`decision`) and pending items (`pendiente`) into
+  `memory_items`, one row each, linked to a front (work) or a person (personal).
+- **Work and personal never mix:** each message belongs to the domain of the node that
+  answered it, each domain is distilled in its own call and loaded only into its own
+  context; a related item of the other domain is linked by id and shown by title only.
+- Unlike the chronicle, it is automatic working memory: always visible (`/memoria`,
+  `/pendientes`) and deletable (`/olvidar <código>` / `/olvidar todo`).
+
 ### 6.5 Reminders and proactivity
 - Natural-language one-off reminders: extract task + datetime. If the notify time is missing,
   ask, or default to **1 hour before**.
@@ -163,7 +173,7 @@ Never assume a fixed profession. Alternative: import via `scripts/import_markdow
 
 | Local (source of truth) | Cloud (processing only) |
 |---|---|
-| SQLite: profile, fronts, chronicle, reminders, conversation logs | LLM: intent classification of free text, Case A/B reasoning, onboarding, chronicle drafting, tone audit |
+| SQLite: profile, fronts, chronicle, reminders, conversation logs, structured memory | LLM: intent classification of free text, Case A/B reasoning, onboarding, chronicle drafting, memory distillation, tone audit |
 | LangGraph checkpoints, logs, secrets | Telegram (messages transit its servers) |
 | Deterministic routing (commands, states, callbacks), reminder engine, weekly digest (template, no LLM), structural audit | n8n public endpoint |
 
