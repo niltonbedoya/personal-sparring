@@ -112,6 +112,27 @@ Create `apps/personal-sparring/.env` on the server (see [configuration.md](confi
   n8n, the run continues and the text is still sent. If the text step fails after the audio
   was sent, the API retry may send the audio again.
 
+### Changing the voice without rebuilding
+
+The image bakes one voice, but any Piper voice can be mounted at runtime. This avoids a
+large download on the server:
+
+1. On a workstation: `uv run python -m piper.download_voices --data-dir voices es_ES-sharvard-medium`.
+2. Copy `voices/es_ES-sharvard-medium.onnx` and `.onnx.json` to the server, e.g. into
+   `~/apps/personal-sparring-voices/` (`scp -l 8000` caps the transfer at ~1 MB/s).
+3. In the server's `docker-compose.override.yml` (kept across deploys):
+
+   ```yaml
+   services:
+     api:
+       volumes:
+         - /home/<user>/apps/personal-sparring-voices:/opt/piper-voices-local:ro
+   ```
+
+4. In the server `.env`: `PIPER_VOICE_DIR=/opt/piper-voices-local`,
+   `PIPER_VOICE=es_ES-sharvard-medium` and, for this two-speaker voice, `PIPER_SPEAKER_ID=1`
+   (female). Then `docker compose up -d --no-build`.
+
 ### Known limits
 
 - A voice note in flight is lost if the container restarts mid-transcription: the audio is
@@ -192,8 +213,16 @@ DEPLOY_HOST=user@server scripts/deploy.sh            # deploys origin/main
 ```
 
 The script refuses to deploy a commit whose CI run did not succeed, replaces the code
-(keeping `.env` and `docker-compose.override.yml`), rebuilds the container and waits for
-`/health`.
+(keeping `.env` and `docker-compose.override.yml`), rebuilds the image, restarts the
+container and waits for `/health`.
+
+The image is built with the classic builder (`DOCKER_BUILDKIT=0 docker build`) and started
+with `docker compose up -d --no-build`. BuildKit does not reuse the classic layer cache, so
+`compose up --build` downloaded the Whisper model and Piper voice (~550 MB) again on every
+deploy. On the reference server (Wi-Fi with Broadcom's `wl` driver) that sustained download
+twice left the host without network until a power cycle. The model layers come before the
+code, so a code-only deploy downloads nothing. A wired connection is recommended for the
+server.
 
 ## Importing a private profile into the container
 

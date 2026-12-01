@@ -12,4 +12,8 @@ def build_synthesizer(settings: Settings) -> Synthesizer:
         return FakeSynthesizer()
     if settings.tts_provider == "none":
         return UnavailableSynthesizer()
-    return PiperSynthesizer(voice_name=settings.piper_voice, voice_dir=settings.piper_voice_dir)
+    return PiperSynthesizer(
+        voice_name=settings.piper_voice,
+        voice_dir=settings.piper_voice_dir,
+        speaker_id=settings.piper_speaker_id,
+    )

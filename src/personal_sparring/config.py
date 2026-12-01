@@ -70,6 +70,9 @@ class Settings(BaseSettings):
     piper_voice: str = Field(default="es_ES-davefx-medium", min_length=1)
     # Local dev default is git-ignored; the Docker image bakes the voice elsewhere.
     piper_voice_dir: str = Field(default="data/piper", min_length=1)
+    # Speaker of a multi-speaker voice (e.g. es_ES-sharvard-medium: 0 = M, 1 = F); unset for
+    # single-speaker voices.
+    piper_speaker_id: int | None = Field(default=None, ge=0)
     # Longest text spoken aloud; longer replies are cut at a sentence (full text still sent).
     tts_max_chars: int = Field(default=1500, ge=200)
     tts_timeout_seconds: float = Field(default=60, gt=0)

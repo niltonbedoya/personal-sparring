@@ -60,10 +60,12 @@ class PiperSynthesizer:
         *,
         voice_name: str,
         voice_dir: str,
+        speaker_id: int | None = None,
         voice_loader: VoiceLoader | None = None,
     ) -> None:
         self.voice_name = voice_name
         self.voice_dir = voice_dir
+        self.speaker_id = speaker_id
         self._loader = voice_loader or _load_piper_voice
         self._voice: Any = None
         self._lock = threading.Lock()
@@ -79,12 +81,23 @@ class PiperSynthesizer:
             if not (model.is_file() and config.is_file()):
                 raise SynthesisUnavailableError("piper voice files not found")
             try:
-                self._voice = self._loader(model)
+                voice = self._loader(model)
             except Exception as exc:  # noqa: BLE001 - corrupt files, onnxruntime errors
                 raise SynthesisUnavailableError(
                     f"piper voice unavailable ({type(exc).__name__})"
                 ) from None
+            self._check_speaker(voice)
+            self._voice = voice
         return self._voice
+
+    def _check_speaker(self, voice: Any) -> None:
+        """A speaker the voice does not have would fail every synthesis: refuse it at load,
+        so the warm-up logs it once instead of each reply silently falling back to text."""
+        speakers = getattr(getattr(voice, "config", None), "num_speakers", None)
+        if self.speaker_id is not None and speakers is not None and self.speaker_id >= speakers:
+            raise SynthesisUnavailableError(
+                f"piper speaker {self.speaker_id} not in voice ({speakers} speakers)"
+            )
 
     def warm_up(self) -> threading.Thread:
         """Load the voice in a daemon thread so the first spoken reply does not pay for it.
@@ -102,13 +115,20 @@ class PiperSynthesizer:
         thread.start()
         return thread
 
+    def _synthesis_options(self) -> dict[str, Any]:
+        if self.speaker_id is None:
+            return {}
+        from piper.config import SynthesisConfig  # only needed for multi-speaker voices
+
+        return {"syn_config": SynthesisConfig(speaker_id=self.speaker_id)}
+
     def synthesize(self, text: str) -> bytes:
         with self._lock:
             voice = self._ensure_voice()
             buffer = io.BytesIO()
             try:
                 with wave.open(buffer, "wb") as wav:
-                    voice.synthesize_wav(text, wav)
+                    voice.synthesize_wav(text, wav, **self._synthesis_options())
             except Exception as exc:  # noqa: BLE001 - inference errors
                 # Only the type: error messages could echo the text.
                 raise SynthesisError(f"synthesis failed ({type(exc).__name__})") from None
