@@ -19,7 +19,12 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import Engine
 from sqlmodel import Session
 
-from personal_sparring.api.schemas import Accepted, InboundCallback, InboundMessage
+from personal_sparring.api.schemas import (
+    Accepted,
+    InboundCallback,
+    InboundMessage,
+    InboundUnsupported,
+)
 from personal_sparring.api.security import WebhookSecretMiddleware, ensure_chat_allowed
 from personal_sparring.config import Settings
 from personal_sparring.graph.builder import GraphRunner, build_graph, make_checkpointer
@@ -136,6 +141,14 @@ def create_app(
         if not service.register_inbound(payload.update_id, payload.chat_id, "callback"):
             return Accepted(status="duplicate")
         background.add_task(service.handle_callback, payload)
+        return Accepted(status="accepted")
+
+    @app.post("/webhook/unsupported", response_model=Accepted)
+    def unsupported_webhook(payload: InboundUnsupported, background: BackgroundTasks) -> Accepted:
+        ensure_chat_allowed(payload.chat_id, settings)
+        if not service.register_inbound(payload.update_id, payload.chat_id, "unsupported"):
+            return Accepted(status="duplicate")
+        background.add_task(service.handle_unsupported, payload)
         return Accepted(status="accepted")
 
     return app

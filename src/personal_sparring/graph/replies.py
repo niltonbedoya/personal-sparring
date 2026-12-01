@@ -326,3 +326,7 @@ def front_changes_summary(applied: list[tuple[str, ActiveFront]]) -> str:
     lines += [f"• {label}: {front.name} — {_front_details(front)}" for label, front in applied]
     lines += ["", "Usa /frentes para verlos todos."]
     return "\n".join(lines)
+
+
+# ------------------------------------------------------- input types (Phase 9, S2/S5)
+UNSUPPORTED_MESSAGE_REPLY = "Por ahora entiendo mensajes de texto y notas de voz."

@@ -32,5 +32,15 @@ class InboundCallback(BaseModel):
         return check_callback_bytes(value)
 
 
+class InboundUnsupported(BaseModel):
+    """A Telegram message that is neither text nor a voice note (photo, sticker, file…)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    update_id: int
+    chat_id: int
+    message_id: int | None = None
+
+
 class Accepted(BaseModel):
     status: str

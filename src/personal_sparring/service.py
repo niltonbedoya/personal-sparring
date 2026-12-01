@@ -10,10 +10,11 @@ from sqlalchemy import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
-from personal_sparring.api.schemas import InboundCallback, InboundMessage
+from personal_sparring.api.schemas import InboundCallback, InboundMessage, InboundUnsupported
 from personal_sparring.config import Settings
 from personal_sparring.domain.models import ConversationState, InboundEvent
 from personal_sparring.graph.builder import FALLBACK_REPLY, GraphRunner
+from personal_sparring.graph.replies import UNSUPPORTED_MESSAGE_REPLY
 from personal_sparring.graph.state import ONBOARDING_INPUT_NODE
 from personal_sparring.notifier import Button, DeliveryError, Notifier, OutboundMessage
 from personal_sparring.observability.logging import hash_user_id, log_event
@@ -65,6 +66,19 @@ class ConversationService:
             update_id=payload.update_id,
             text="",
             callback_data=payload.data,
+        )
+
+    def handle_unsupported(self, payload: InboundUnsupported) -> None:
+        """S5: neither text nor voice. Deterministic reply, no LLM, nothing stored."""
+        log_event(logger, "inbound.unsupported")
+        self._deliver(
+            OutboundMessage(
+                chat_id=payload.chat_id,
+                text=UNSUPPORTED_MESSAGE_REPLY,
+                kind="reply",
+                idempotency_key=f"reply:{payload.update_id}",
+            ),
+            user_id=None,
         )
 
     def _turn(
