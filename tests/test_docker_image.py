@@ -44,3 +44,11 @@ def test_piper_voice_is_baked_at_build_time_and_readable():
     # Baked before the source is copied, and outside the data volume that would hide it.
     assert DOCKERFILE.index("piper.download_voices") < DOCKERFILE.index("COPY src ./src")
     assert not env_value("PIPER_VOICE_DIR").startswith("/app/data")
+
+
+def test_compose_runs_the_image_that_deploy_builds():
+    # scripts/deploy.sh builds `personal-sparring:local` from `.` with no build args and starts
+    # it with `--no-build`: compose must point at that exact tag and plain build context.
+    assert re.search(r"^\s+build: \.\s*$", COMPOSE, re.MULTILINE)
+    assert re.search(r"^\s+image: personal-sparring:local\s*$", COMPOSE, re.MULTILINE)
+    assert "dockerfile:" not in COMPOSE and "args:" not in COMPOSE and "target:" not in COMPOSE

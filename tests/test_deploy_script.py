@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -62,3 +63,9 @@ def test_deploy_builds_with_the_classic_builder_and_starts_without_rebuilding(tm
     assert "DOCKER_BUILDKIT=0 docker build -t personal-sparring:local ." in commands
     assert "docker compose up -d --no-build --remove-orphans" in commands
     assert "up -d --build" not in commands
+    # Started only after a successful build of that exact image, in the same remote command.
+    assert re.search(
+        r"docker build -t personal-sparring:local \. &&\s+"
+        r"API_PORT=\S+ docker compose up -d --no-build",
+        commands,
+    )
