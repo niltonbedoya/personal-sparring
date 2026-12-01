@@ -67,3 +67,57 @@ def test_unsupported_messages_are_forwarded_to_the_api():
     forward = node(load(), "Forward unsupported to API")["parameters"]
     assert forward["url"] == "http://personal-sparring-api:8000/webhook/unsupported"
     assert "update_id" in forward["jsonBody"] and "chat.id" in forward["jsonBody"]
+
+
+# ------------------------------------------------------------ S3 voice replies
+def test_outbound_audio_is_sent_before_the_text():
+    workflow = load()
+    assert targets(workflow, "Already sent?") == [[], ["Has audio?"]]
+    assert targets(workflow, "Has audio?") == [["Audio to file"], ["Has buttons?"]]
+    assert targets(workflow, "Audio to file") == [["Send audio"]]
+    assert targets(workflow, "Send audio") == [["Has buttons?"]]
+    condition = node(workflow, "Has audio?")["parameters"]["conditions"]["boolean"][0]
+    assert "audio_base64" in condition["value1"]
+
+
+def test_dedupe_passes_the_audio_through():
+    code = node(load(), "Dedupe")["parameters"]["jsCode"]
+    assert "audio_base64: body.audio_base64" in code
+    assert "audio_filename" in code
+
+
+def test_audio_is_converted_from_base64_and_sent_with_send_audio():
+    workflow = load()
+    convert = node(workflow, "Audio to file")
+    assert convert["type"] == "n8n-nodes-base.convertToFile"
+    params = convert["parameters"]
+    assert (params["operation"], params["sourceProperty"], params["binaryPropertyName"]) == (
+        "toBinary",
+        "audio_base64",
+        "data",
+    )
+    assert params["options"]["mimeType"] == "audio/mpeg"
+    assert "audio_filename" in params["options"]["fileName"]
+
+    send = node(workflow, "Send audio")
+    assert send["type"] == "n8n-nodes-base.telegram"
+    assert send["parameters"]["operation"] == "sendAudio"
+    assert send["parameters"]["binaryData"] is True
+    assert send["parameters"]["binaryPropertyName"] == "data"
+    assert "$('Dedupe')" in send["parameters"]["chatId"]
+    assert send["credentials"] == node(workflow, "Send text")["credentials"]
+
+
+def test_text_is_still_sent_after_the_audio_with_or_without_buttons():
+    workflow = load()
+    assert targets(workflow, "Has buttons?") == [["Send with buttons"], ["Send text"]]
+    assert targets(workflow, "Send with buttons") == [["Remember sent"]]
+    assert targets(workflow, "Send text") == [["Remember sent"]]
+    # After "Send audio", $json is Telegram's response: the text path reads Dedupe's output.
+    condition = node(workflow, "Has buttons?")["parameters"]["conditions"]["boolean"][0]
+    assert "$('Dedupe')" in condition["value1"]
+    for name in ("Send text", "Send with buttons"):
+        params = node(workflow, name)["parameters"]
+        assert "$('Dedupe')" in params["chatId"] and "$('Dedupe')" in params["text"]
+    buttons = node(workflow, "Send with buttons")["parameters"]["inlineKeyboard"]["rows"][0]
+    assert all("$('Dedupe')" in b["text"] for b in buttons["row"]["buttons"])
