@@ -2,9 +2,9 @@
 
 # 🥊 personal-sparring
 
-**Your Local-First cognitive sparring partner and decision mentor.**
-A multi-agent AI that challenges your decisions against your *real* workload, biases and history,
-without flattering you.
+**Your Local-First sparring partner for work and life — growing into an advanced personal assistant.**
+A multi-agent AI you talk to on Telegram that helps you decide with a cool head, grounded in
+your *real* projects, people and history: honest when it has to be, encouraging when you earn it.
 
 [![CI](https://github.com/niltonbedoya/personal-sparring/actions/workflows/ci.yml/badge.svg)](https://github.com/niltonbedoya/personal-sparring/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.12+-3776AB?logo=python&logoColor=white)
@@ -26,7 +26,45 @@ without flattering you.
 
 ---
 
-## ✨ What it does
+## 🧠 What is it, in plain words?
+
+**personal-sparring is a personal assistant you talk to on Telegram, by text or voice, to think
+things through before you decide.** It is not a generic chatbot: it knows your context and
+remembers it.
+
+- **It knows your world.** Your role, your projects (and which ones are already working), your
+  priorities and how you usually react under pressure. You give it this once, through a short
+  interview or a profile file, and it keeps it up to date as you talk.
+- **It talks with you, not at you.** Replies are short and follow the thread of the
+  conversation. It asks the question that moves you forward, celebrates real progress and only
+  raises a bias when what you say actually shows it. When you close a topic (or send
+  `/resumen`) you get the structured summary: the core of the dilemma, your load, filter
+  questions and the smallest next step.
+- **Work and personal life, apart but connected.** The same assistant helps with a business
+  decision and with a difficult conversation at home. Each area has its own memory and is never
+  mixed with the other, but related things are linked, because life does not split neatly.
+- **It remembers.** Every few messages it writes down the topics, decisions and pending items
+  of the conversation. Key decisions can go into a permanent chronicle, only when you approve
+  them. You can see everything it remembers (`/memoria`) and delete any of it (`/olvidar`).
+- **It also acts on time.** Reminders in plain language ("recuérdame llamar a Ana el martes a
+  las 10") and a weekly summary of your projects, upcoming reminders and the chronicle entries
+  waiting for your approval.
+- **Your data is yours.** Everything is stored in a small database on your own server. The AI
+  model only receives the minimum context each answer needs, never your whole profile.
+
+## 🔭 Where it is heading
+
+The goal is to grow, step by step, from a sparring partner into an **advanced personal
+assistant** that helps with the everyday work around your decisions, keeping the same rules:
+your data stays local and nothing acts on your behalf without your approval.
+
+- **Email**: read and summarize your inbox, highlight what needs you, and draft replies in your
+  style, sent only when you say so.
+- **Deeper memory**: find what you said about a topic weeks ago, not only in recent messages.
+- **More of your day**: other everyday tools (calendar, documents) as the assistant proves
+  useful in real use.
+
+## ✨ Features in detail
 
 | | Feature | Status |
 |---|---|---|
@@ -150,6 +188,9 @@ docs/               # configuration, profile template (docs/private/ is git-igno
 - [x] **Phase 10** — Voice output: spoken replies to voice notes (local Piper TTS, MP3 via n8n `sendAudio`) + direct-access guide
 - [x] **Phase 11** — Conversation mode with end-of-topic summary, project-status awareness (`/estado`, new-project check), encouraging sparring tone, Google Cloud TTS voice
 - [x] **Phase 12** — Structured working memory: topics, decisions and pending items distilled every few messages, work and personal apart with cross links
+- [ ] **Next** — Tune tone, memory and voice from real use
+- [ ] **Future** — Email assistant (read, summarize, draft replies sent only with your approval)
+- [ ] **Future** — Search across older conversations; more everyday tools
 
 ## 🧪 Engineering method
 
