@@ -20,6 +20,10 @@ from personal_sparring.domain.models import (
     ChronicleCategory,
     ChronicleEntry,
     FrontWeight,
+    MemoryDomain,
+    MemoryItem,
+    MemoryKind,
+    MemoryStatus,
 )
 from personal_sparring.graph.prompts import (
     fence_user_context,
@@ -45,6 +49,10 @@ FRONT_FIELD_MAX_CHARS = 200
 BIASES_LIMIT = 10
 BIAS_MAX_CHARS = 200
 CHRONICLE_FIELD_MAX_CHARS = 300
+MEMORY_PENDING_LIMIT = 8
+MEMORY_DECISIONS_LIMIT = 5
+MEMORY_TOPICS_LIMIT = 5
+MEMORY_DETAIL_MAX_CHARS = 200
 # Heaviest fronts first when the cap applies; released fronts matter least.
 _FRONT_PRIORITY = [
     FrontWeight.HIGH,
@@ -154,6 +162,53 @@ def days_since(value: datetime, now: datetime) -> int:
     return max(0, (now - value).days)
 
 
+def memory_block(repo: TenantRepository, domain: MemoryDomain) -> dict[str, Any]:
+    """S18: this domain's open pending items and latest decisions and topics.
+
+    Only items of `domain` are read; a link to the other domain shows its title alone.
+    Empty when there is nothing stored (the key is then left out of the context).
+    """
+    pending = repo.list_memory(
+        domain=domain,
+        kinds=[MemoryKind.PENDING],
+        status=MemoryStatus.OPEN,
+        limit=MEMORY_PENDING_LIMIT,
+    )
+    decisions = repo.list_memory(
+        domain=domain, kinds=[MemoryKind.DECISION], limit=MEMORY_DECISIONS_LIMIT
+    )
+    topics = repo.list_memory(domain=domain, kinds=[MemoryKind.TOPIC], limit=MEMORY_TOPICS_LIMIT)
+    if not (pending or decisions or topics):
+        return {}
+    fronts = {front.id: front.name for front in repo.list_fronts()}
+
+    def entry(item: MemoryItem) -> dict[str, Any]:
+        data: dict[str, Any] = {
+            "title": item.title,
+            "detail": truncate(item.detail, MEMORY_DETAIL_MAX_CHARS),
+            "date": item.updated_at.date().isoformat(),
+        }
+        if item.front_id and item.front_id in fronts:
+            data["front"] = fronts[item.front_id]
+        if item.person:
+            data["person"] = item.person
+        related = repo.get_memory_item(item.related_id) if item.related_id else None
+        if related is not None and related.domain != domain:
+            data["related"] = related.title
+        return data
+
+    return {
+        "pending": [entry(item) for item in pending],
+        "decisions": [entry(item) for item in decisions],
+        "topics": [entry(item) for item in topics],
+    }
+
+
+def _memory(repo: TenantRepository, domain: MemoryDomain) -> dict[str, Any]:
+    block = memory_block(repo, domain)
+    return {"memory": block} if block else {}
+
+
 def build_laboral_context(
     repo: TenantRepository,
     *,
@@ -184,6 +239,7 @@ def build_laboral_context(
                 for bias in (profile.professional_biases if profile else [])[:BIASES_LIMIT]
             ],
             "decisions": [_entry(e, with_person=False) for e in decisions],
+            **_memory(repo, MemoryDomain.WORK),
         },
         history=recent_history(repo, turns=history_turns, current_text=current_text),
     )
@@ -207,6 +263,7 @@ def build_personal_context(
                 profile.life_priorities if profile else "", LIFE_PRIORITIES_MAX_CHARS
             ),
             "people_dynamics": [_entry(e, with_person=True) for e in people],
+            **_memory(repo, MemoryDomain.PERSONAL),
         },
         history=recent_history(repo, turns=history_turns, current_text=current_text),
     )

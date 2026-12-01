@@ -152,3 +152,45 @@ class ProfileUpdate(BaseModel):
     """D6: front changes detected in a free-text `memoria` message (fronts only)."""
 
     changes: list[FrontChange] = Field(default_factory=list)
+
+
+_MEMORY_KINDS = {
+    "tema": "tema",
+    "topic": "tema",
+    "decision": "decision",
+    "decisión": "decision",
+    "pendiente": "pendiente",
+    "pending": "pendiente",
+    "todo": "pendiente",
+    "task": "pendiente",
+}
+
+
+class ExtractedMemoryItem(BaseModel):
+    """One topic, decision or pending item distilled from the conversation (S18)."""
+
+    kind: Literal["tema", "decision", "pendiente"]
+    title: str
+    detail: str = ""
+    front: str | None = None  # work: exact name of a recorded front
+    person: str | None = None  # personal: name or role of the person involved
+    related_to: str | None = None  # exact title of an item of the other domain
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def _kind_synonyms(cls, value: object) -> object:
+        text = str(value or "").strip().casefold()
+        return _MEMORY_KINDS.get(text, text)
+
+    @field_validator("title")
+    @classmethod
+    def _title_required(cls, value: str) -> str:
+        return _required_text(value)
+
+
+class MemoryExtraction(BaseModel):
+    """S18: what a batch of conversation adds to one domain's working memory."""
+
+    items: list[ExtractedMemoryItem] = Field(default_factory=list)
+    # Exact titles of open pending items that the conversation shows as done.
+    completed: list[str] = Field(default_factory=list)

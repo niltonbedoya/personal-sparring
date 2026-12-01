@@ -29,6 +29,11 @@ from personal_sparring.domain.models import (
     ConversationState,
     DigestRun,
     FrontWeight,
+    MemoryCursor,
+    MemoryDomain,
+    MemoryItem,
+    MemoryKind,
+    MemoryStatus,
     ProposalStatus,
     Reminder,
     ReminderStatus,
@@ -53,6 +58,21 @@ class NotFoundError(LookupError):
 
 def front_key(name: str) -> str:
     return " ".join(name.casefold().split())
+
+
+def _conversational(assistant_nodes: Collection[str]):
+    """Untagged user messages that are not commands (tagged ones, e.g. onboarding
+    answers, are profile data) and assistant replies from `assistant_nodes`."""
+    is_user_text = and_(
+        col(ConversationLog.role) == "user",
+        col(ConversationLog.node).is_(None),
+        not_(func.ltrim(col(ConversationLog.content)).startswith("/")),
+    )
+    is_assistant_reply = and_(
+        col(ConversationLog.role) == "assistant",
+        col(ConversationLog.node).in_(list(assistant_nodes)),
+    )
+    return or_(is_user_text, is_assistant_reply)
 
 
 class UserDirectory:
@@ -219,22 +239,134 @@ class TenantRepository:
         """Last `limit` conversational logs, oldest first: untagged user messages that are
         not commands (tagged ones, e.g. onboarding answers, are profile data), and assistant
         replies whose `node` is one of `assistant_nodes`."""
-        is_user_text = and_(
-            col(ConversationLog.role) == "user",
-            col(ConversationLog.node).is_(None),
-            not_(func.ltrim(col(ConversationLog.content)).startswith("/")),
-        )
-        is_assistant_reply = and_(
-            col(ConversationLog.role) == "assistant",
-            col(ConversationLog.node).in_(list(assistant_nodes)),
-        )
         stmt = (
             select(ConversationLog)
-            .where(ConversationLog.user_id == self.user_id, or_(is_user_text, is_assistant_reply))
+            .where(ConversationLog.user_id == self.user_id, _conversational(assistant_nodes))
             .order_by(col(ConversationLog.id).desc())
             .limit(limit)
         )
         return list(reversed(self.session.exec(stmt).all()))
+
+    def conversation_after(
+        self, log_id: int, limit: int, *, assistant_nodes: Collection[str]
+    ) -> list[ConversationLog]:
+        """The first `limit` conversational logs with an id above `log_id`, oldest first."""
+        stmt = (
+            select(ConversationLog)
+            .where(
+                ConversationLog.user_id == self.user_id,
+                col(ConversationLog.id) > log_id,
+                _conversational(assistant_nodes),
+            )
+            .order_by(col(ConversationLog.id))
+            .limit(limit)
+        )
+        return list(self.session.exec(stmt).all())
+
+    # ------------------------------------------------------------------- memory
+    def memory_cursor(self) -> int:
+        cursor = self.session.get(MemoryCursor, self.user_id)
+        return cursor.last_log_id if cursor is not None else 0
+
+    def set_memory_cursor(self, log_id: int) -> None:
+        cursor = self.session.get(MemoryCursor, self.user_id) or MemoryCursor(user_id=self.user_id)
+        cursor.last_log_id = max(cursor.last_log_id, log_id)
+        cursor.updated_at = utcnow()
+        self._save(cursor)
+
+    def add_memory_item(
+        self,
+        *,
+        domain: MemoryDomain,
+        kind: MemoryKind,
+        title: str,
+        detail: str = "",
+        front_id: str | None = None,
+        person: str | None = None,
+        related_id: str | None = None,
+    ) -> MemoryItem:
+        status = MemoryStatus.OPEN if kind == MemoryKind.PENDING else MemoryStatus.NONE
+        return self._save(
+            MemoryItem(
+                user_id=self.user_id,
+                domain=domain,
+                kind=kind,
+                title=title,
+                detail=detail,
+                status=status,
+                front_id=front_id if domain == MemoryDomain.WORK else None,
+                person=person if domain == MemoryDomain.PERSONAL else None,
+                related_id=related_id,
+            )
+        )
+
+    def get_memory_item(self, item_id: str) -> MemoryItem | None:
+        return self._owned(MemoryItem, item_id)
+
+    def list_memory(
+        self,
+        *,
+        domain: MemoryDomain | None = None,
+        kinds: Sequence[MemoryKind] | None = None,
+        status: MemoryStatus | None = None,
+        limit: int | None = None,
+    ) -> list[MemoryItem]:
+        """This user's memory items, newest first."""
+        stmt = select(MemoryItem).where(MemoryItem.user_id == self.user_id)
+        if domain is not None:
+            stmt = stmt.where(MemoryItem.domain == domain)
+        if kinds:
+            stmt = stmt.where(col(MemoryItem.kind).in_(list(kinds)))
+        if status is not None:
+            stmt = stmt.where(MemoryItem.status == status)
+        stmt = stmt.order_by(col(MemoryItem.updated_at).desc(), col(MemoryItem.id))
+        if limit is not None:
+            stmt = stmt.limit(limit)
+        return list(self.session.exec(stmt).all())
+
+    def find_memory_items(self, id_prefix: str) -> list[MemoryItem]:
+        """This user's items whose id starts with `id_prefix` (the `/hecho` code)."""
+        stmt = select(MemoryItem).where(
+            MemoryItem.user_id == self.user_id,
+            col(MemoryItem.id).startswith(id_prefix, autoescape=True),
+        )
+        return list(self.session.exec(stmt).all())
+
+    def complete_pending(self, item_id: str) -> MemoryItem | None:
+        """Mark one of this user's open pending items as done (None if not one)."""
+        item = self.get_memory_item(item_id)
+        if item is None or item.kind != MemoryKind.PENDING or item.status != MemoryStatus.OPEN:
+            return None
+        item.status = MemoryStatus.DONE
+        item.updated_at = utcnow()
+        return self._save(item)
+
+    def delete_memory_item(self, item_id: str) -> bool:
+        item = self.get_memory_item(item_id)
+        if item is None:
+            return False
+        self._unlink_memory([item.id])
+        self.session.delete(item)
+        self._commit()
+        return True
+
+    def delete_memory(self) -> int:
+        """Forget every memory item of this user (the cursor stays: nothing is re-read)."""
+        items = self.list_memory()
+        for item in items:
+            self.session.delete(item)
+        self._commit()
+        return len(items)
+
+    def _unlink_memory(self, item_ids: list[str]) -> None:
+        self.session.execute(
+            update(MemoryItem)
+            .where(
+                col(MemoryItem.user_id) == self.user_id,
+                col(MemoryItem.related_id).in_(item_ids),
+            )
+            .values(related_id=None)
+        )
 
     # ---------------------------------------------------------------- chronicle
     def create_proposal(

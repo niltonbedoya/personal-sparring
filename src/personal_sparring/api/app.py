@@ -31,6 +31,7 @@ from personal_sparring.api.schemas import (
 from personal_sparring.api.security import WebhookSecretMiddleware, ensure_chat_allowed
 from personal_sparring.api.voice_form import InvalidForm, PayloadTooLarge, read_voice_form
 from personal_sparring.config import Settings
+from personal_sparring.consolidation import MemoryConsolidator
 from personal_sparring.graph.builder import GraphRunner, build_graph, make_checkpointer
 from personal_sparring.graph.state import GraphDeps
 from personal_sparring.llm.base import LLMClient
@@ -129,6 +130,11 @@ def create_app(
         transcriber=transcriber,
         synthesizer=synthesizer,
         voice_sender=voice_sender or build_voice_sender(settings),
+        memory=MemoryConsolidator(
+            llm=llm,
+            session_factory=lambda: Session(engine),
+            every_messages=settings.memory_every_messages,
+        ),
     )
     container = Container(settings, engine, llm, notifier, runner, service)
 

@@ -19,6 +19,7 @@ Secrets have no defaults: the app refuses to start without them.
 | `OPENAI_API_KEY` | per provider | — | OpenAI key. |
 | `OLLAMA_BASE_URL` | no | `http://localhost:11434` | Local Ollama endpoint. |
 | `REPLY_STYLE` | no | `conversation` | `conversation`: short, flowing replies that build on the conversation; the Case A/B blocks arrive only as the end-of-topic summary (`/resumen`, asking for the summary, or when the topic is closed). `structured`: the Case A/B blocks on every work or personal turn (previous behaviour). |
+| `MEMORY_EVERY_MESSAGES` | no | `8` | Every N new conversational messages, the LLM distills topics, decisions and pending items into the structured memory (`/memoria`), work and personal apart: one extra LLM call per area touched, after the reply has been delivered. `0` disables it. |
 | `N8N_OUTBOUND_WEBHOOK_URL` | for delivery | — | n8n webhook that sends messages to Telegram. |
 | `N8N_OUTBOUND_SECRET` | for delivery | — | Secret sent as `X-Webhook-Secret` to n8n. |
 | `OUTBOUND_TIMEOUT_SECONDS` | no | `30` | Timeout for outbound calls (keep above n8n's Telegram timeout). |

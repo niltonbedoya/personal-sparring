@@ -43,6 +43,10 @@ class Action(StrEnum):
     FRONTS = "fronts"
     PROFILE_UPDATE = "profile_update"
     STATUS_CHECK = "status_check"
+    MEMORY_LIST = "memory_list"
+    PENDING_LIST = "pending_list"
+    PENDING_DONE = "pending_done"
+    MEMORY_FORGET = "memory_forget"
     # reminder
     REMINDERS_COMMAND = "reminders_command"
     AWAITING_TIME = "awaiting_time"
@@ -78,6 +82,10 @@ _COMMANDS: dict[str, RouteDecision] = {
     "/perfil": RouteDecision(Target.MEMORIA, Action.PROFILE),
     "/frentes": RouteDecision(Target.MEMORIA, Action.FRONTS),
     "/estado": RouteDecision(Target.MEMORIA, Action.STATUS_CHECK),
+    "/memoria": RouteDecision(Target.MEMORIA, Action.MEMORY_LIST),
+    "/pendientes": RouteDecision(Target.MEMORIA, Action.PENDING_LIST),
+    "/hecho": RouteDecision(Target.MEMORIA, Action.PENDING_DONE),
+    "/olvidar": RouteDecision(Target.MEMORIA, Action.MEMORY_FORGET),
     "/resumen": RouteDecision(Target.LABORAL, Action.SUMMARY),
     "/ayuda": RouteDecision(Target.REPLY, Action.HELP),
     "/help": RouteDecision(Target.REPLY, Action.HELP),

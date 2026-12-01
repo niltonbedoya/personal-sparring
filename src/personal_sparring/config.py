@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     # "conversation": short, flowing replies; the Case A/B blocks only come as the summary
     # (/resumen, an explicit request or a closed topic). "structured": blocks every turn.
     reply_style: ReplyStyle = "conversation"
+    # Every N new conversational messages, distill topics, decisions and pending items
+    # into the structured memory (one extra LLM call per domain). 0 disables it.
+    memory_every_messages: int = Field(default=8, ge=0)
 
     # --- Outbound (n8n) ---
     n8n_outbound_webhook_url: str | None = None

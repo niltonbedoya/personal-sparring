@@ -38,7 +38,8 @@ without flattering you.
 | 📊 | **Weekly digest** (configurable cron): active fronts by weight, pending chronicle proposals, reminders for the next 7 days and any reminder that could not be delivered. Deterministic template, sent once per week, retried on delivery failure and caught up at startup when the process was down at cron time. | ✅ |
 | 💬 | **A real conversation, summary at the end.** Replies are short and build on what you said; no recap of your profile on every turn. The structured Case A/B blocks arrive when you close the topic, ask for the summary or send `/resumen` (`REPLY_STYLE=structured` brings back blocks on every turn). | ✅ |
 | 🚀 | **Knows what already works.** Projects in production count as achievements, not load; biases are raised only with evidence and as a question. `/estado` reviews each project and asks about unknown or stale ones, and adding a new project asks first whether another one was finished. | ✅ |
-| 🔀 | **Deterministic orchestrator.** Commands (`/perfil`, `/frentes`, `/estado`, `/resumen`, `/bitacora`, `/recordatorios`, `/cancelar`, `/ayuda`, `/saltar`), buttons and conversation states are routed without the LLM; only free text is classified, and each specialist gets a **minimal, whitelisted context**. | ✅ |
+| 🗂️ | **Structured memory, work and personal apart.** Every few messages it distills **topics, decisions and pending items** into their own rows, linked to the project or person; work and personal memory are stored and loaded separately, with links between related items. `/memoria`, `/pendientes`, `/hecho <código>`, `/olvidar <código\|todo>`. | ✅ |
+| 🔀 | **Deterministic orchestrator.** Commands (`/perfil`, `/frentes`, `/estado`, `/resumen`, `/memoria`, `/pendientes`, `/hecho`, `/olvidar`, `/bitacora`, `/recordatorios`, `/cancelar`, `/ayuda`, `/saltar`), buttons and conversation states are routed without the LLM; only free text is classified, and each specialist gets a **minimal, whitelisted context**. | ✅ |
 | 🧑‍💼 | **Progressive onboarding:** a 4-question interview (role, active fronts, life priorities, cognitive style) or import of your own Markdown profile. | ✅ |
 | 🛡️ | **Auditor gate.** Every LLM reply passes deterministic checks (block shape, real fronts, no prompt leakage) and an LLM review of tone, grounding and injection obedience, with up to 2 retries and a safe fallback. | ✅ |
 | 🔐 | **Security first:** webhook secret, chat whitelist, tenant isolation, prompt-injection fencing, sanitized logs. | ✅ |
@@ -127,6 +128,7 @@ src/personal_sparring/
 ├── tts/            # text-to-speech port + local Piper adapter, speech text cleaning
 ├── notifier.py     # authenticated outbound delivery to n8n
 ├── service.py      # application layer: webhook -> graph -> reply
+├── consolidation.py # structured memory distilled after each delivered reply
 └── profile_import.py
 scripts/            # profile importer CLI, CD deploy script
 tests/              # pytest — synthetic personas only, no network
@@ -147,6 +149,7 @@ docs/               # configuration, profile template (docs/private/ is git-igno
 - [x] **Phase 9** — Voice input: local Whisper transcription, unsupported-message replies
 - [x] **Phase 10** — Voice output: spoken replies to voice notes (local Piper TTS, MP3 via n8n `sendAudio`) + direct-access guide
 - [x] **Phase 11** — Conversation mode with end-of-topic summary, project-status awareness (`/estado`, new-project check), encouraging sparring tone, Google Cloud TTS voice
+- [x] **Phase 12** — Structured working memory: topics, decisions and pending items distilled every few messages, work and personal apart with cross links
 
 ## 🧪 Engineering method
 
