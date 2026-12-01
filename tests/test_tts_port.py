@@ -7,6 +7,7 @@ loads a real voice. A real-voice smoke test runs only when the voice files are p
 from __future__ import annotations
 
 import io
+import logging
 import math
 import os
 import struct
@@ -14,6 +15,7 @@ import threading
 import time
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 import av
 import pytest
@@ -400,3 +402,36 @@ def test_real_piper_voice_speaks_spanish_as_mp3():
     piper = PiperSynthesizer(voice_name=REAL_VOICE, voice_dir=str(REAL_VOICE_DIR))
     mp3 = piper.synthesize("Hola, esto es una prueba de voz.")
     assert 1.0 < mp3_duration(mp3) < 6.0
+
+
+def test_piper_speaker_outside_the_voice_is_unavailable_at_load(tmp_path, caplog):
+    voice = FakePiperVoice()
+    voice.config = SimpleNamespace(num_speakers=1)
+    piper = PiperSynthesizer(
+        voice_name="es_ES-davefx-medium",
+        voice_dir=str(voice_files(tmp_path)),
+        speaker_id=1,
+        voice_loader=lambda path: voice,
+    )
+    with caplog.at_level(logging.WARNING, logger="personal_sparring"):
+        piper.warm_up().join(timeout=5)
+    warnings = [r for r in caplog.records if r.getMessage() == "tts.voice_unavailable"]
+    assert len(warnings) == 1
+    assert "speaker" in warnings[0].fields["reason"]
+    with pytest.raises(SynthesisUnavailableError):
+        piper.synthesize("Hola")
+    assert voice.texts == []
+    assert piper.loaded is False
+
+
+def test_piper_speaker_inside_the_voice_loads(tmp_path):
+    voice = FakePiperVoice()
+    voice.config = SimpleNamespace(num_speakers=2)
+    piper = PiperSynthesizer(
+        voice_name="es_ES-davefx-medium",
+        voice_dir=str(voice_files(tmp_path)),
+        speaker_id=1,
+        voice_loader=lambda path: voice,
+    )
+    piper.synthesize("Hola")
+    assert voice.texts == ["Hola"]

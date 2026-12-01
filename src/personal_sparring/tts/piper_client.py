@@ -81,12 +81,23 @@ class PiperSynthesizer:
             if not (model.is_file() and config.is_file()):
                 raise SynthesisUnavailableError("piper voice files not found")
             try:
-                self._voice = self._loader(model)
+                voice = self._loader(model)
             except Exception as exc:  # noqa: BLE001 - corrupt files, onnxruntime errors
                 raise SynthesisUnavailableError(
                     f"piper voice unavailable ({type(exc).__name__})"
                 ) from None
+            self._check_speaker(voice)
+            self._voice = voice
         return self._voice
+
+    def _check_speaker(self, voice: Any) -> None:
+        """A speaker the voice does not have would fail every synthesis: refuse it at load,
+        so the warm-up logs it once instead of each reply silently falling back to text."""
+        speakers = getattr(getattr(voice, "config", None), "num_speakers", None)
+        if self.speaker_id is not None and speakers is not None and self.speaker_id >= speakers:
+            raise SynthesisUnavailableError(
+                f"piper speaker {self.speaker_id} not in voice ({speakers} speakers)"
+            )
 
     def warm_up(self) -> threading.Thread:
         """Load the voice in a daemon thread so the first spoken reply does not pay for it.
