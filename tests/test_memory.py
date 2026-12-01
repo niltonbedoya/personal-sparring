@@ -390,7 +390,8 @@ def test_conversation_prompts_explain_the_memory():
 
 
 # ---------------------------------------------------------------------------- commands
-def seed_memory(engine, user_id: str) -> dict[str, MemoryItem]:
+def seed_memory(engine, user_id: str) -> dict[str, str]:
+    """Seed one item of each shape and return their ids (the rows outlive the session)."""
     with Session(engine) as session:
         repo = repo_of(session, user_id)
         front = repo.upsert_front("FRONT-ALFA")
@@ -407,8 +408,9 @@ def seed_memory(engine, user_id: str) -> dict[str, MemoryItem]:
             ),
             "done": repo.add_memory_item(domain=WORK, kind=MemoryKind.PENDING, title="Hecho ya"),
         }
-        repo.complete_pending(items["done"].id)
-        return items
+        ids = {name: stored.id for name, stored in items.items()}
+        repo.complete_pending(ids["done"])
+        return ids
 
 
 def test_memoria_without_items(make):
@@ -424,7 +426,7 @@ def test_memoria_lists_work_and_personal_apart_with_codes(make):
     items = seed_memory(h.engine, user_id)
     reply = h.turn(user_id, "/memoria").reply
     work, personal = reply.split("💼 Trabajo", 1)[1].split("🧡 Personal", 1)
-    assert f"[{memory_code(items['pending'].id)}] Pedir VPS (FRONT-ALFA)" in work
+    assert f"[{memory_code(items['pending'])}] Pedir VPS (FRONT-ALFA)" in work
     assert "Cobrar mensual" in work and "↔ Cumple de Ana" in work
     assert "Hecho ya" not in reply  # done items are hidden
     assert "Cumple de Ana (Ana)" in personal and "Pedir VPS" not in personal
@@ -445,14 +447,14 @@ def test_hecho_closes_a_pending_item_by_code(make):
     h = make({})
     user_id = h.user()
     items = seed_memory(h.engine, user_id)
-    out = h.turn(user_id, f"/hecho {memory_code(items['pending'].id)}")
+    out = h.turn(user_id, f"/hecho {memory_code(items['pending'])}")
     assert "Pedir VPS" in out.reply and out.reply.startswith("✅")
     with Session(h.engine) as session:
-        assert repo_of(session, user_id).get_memory_item(items["pending"].id).status == "hecho"
+        assert repo_of(session, user_id).get_memory_item(items["pending"]).status == "hecho"
     assert h.turn(user_id, "/hecho").reply == PENDING_DONE_USAGE_REPLY
     assert h.turn(user_id, "/hecho zzzz").reply == PENDING_DONE_USAGE_REPLY
     assert h.turn(user_id, "/hecho ffffffff").reply == MEMORY_NOT_FOUND_REPLY
-    decision_code = memory_code(items["decision"].id)
+    decision_code = memory_code(items["decision"])
     assert h.turn(user_id, f"/hecho {decision_code}").reply == PENDING_NOT_OPEN_REPLY
 
 
@@ -460,7 +462,7 @@ def test_another_users_code_is_not_found(make):
     h = make({})
     alice, bob = h.user(1001), h.user(1002)
     items = seed_memory(h.engine, alice)
-    code = memory_code(items["pending"].id)
+    code = memory_code(items["pending"])
     assert h.turn(bob, f"/hecho {code}").reply == MEMORY_NOT_FOUND_REPLY
     assert h.turn(bob, f"/olvidar {code}").reply == MEMORY_NOT_FOUND_REPLY
     assert len(items_of(h.engine, alice)) == 4
@@ -471,10 +473,10 @@ def test_olvidar_one_item_or_everything(make):
     user_id = h.user()
     items = seed_memory(h.engine, user_id)
     assert h.turn(user_id, "/olvidar").reply == MEMORY_FORGET_USAGE_REPLY
-    out = h.turn(user_id, f"/olvidar {memory_code(items['home'].id)}")
+    out = h.turn(user_id, f"/olvidar {memory_code(items['home'])}")
     assert "Cumple de Ana" in out.reply
     with Session(h.engine) as session:
-        decision = repo_of(session, user_id).get_memory_item(items["decision"].id)
+        decision = repo_of(session, user_id).get_memory_item(items["decision"])
         assert decision.related_id is None
     out = h.turn(user_id, "/olvidar todo")
     assert out.reply == MEMORY_ALL_FORGOTTEN_REPLY.format(count=3)
