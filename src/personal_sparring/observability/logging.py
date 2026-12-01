@@ -80,3 +80,7 @@ def configure_logging(level: str = "INFO") -> None:
     root.handlers = [handler]
     root.setLevel(level.upper())
     root.propagate = False
+    # httpx logs every request line with its full URL at INFO, and the Telegram Bot API
+    # carries the bot token in the URL path: keep HTTP client loggers at WARNING.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)

@@ -73,6 +73,9 @@ class Settings(BaseSettings):
     # Speaker of a multi-speaker voice (e.g. es_ES-sharvard-medium: 0 = M, 1 = F); unset for
     # single-speaker voices.
     piper_speaker_id: int | None = Field(default=None, ge=0)
+    # When set, spoken replies are sent by the API as Telegram voice notes (sendVoice,
+    # OGG/Opus); n8n's Telegram node has no sendVoice. Unset: MP3 audio file via n8n.
+    telegram_bot_token: SecretStr | None = None
     # Longest text spoken aloud; longer replies are cut at a sentence (full text still sent).
     tts_max_chars: int = Field(default=1500, ge=200)
     tts_timeout_seconds: float = Field(default=60, gt=0)

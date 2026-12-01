@@ -48,6 +48,7 @@ from personal_sparring.tts.base import (
     UnavailableSynthesizer,
 )
 from personal_sparring.tts.text import speakable_text
+from personal_sparring.voice_sender import VoiceSender, VoiceSendError
 
 logger = logging.getLogger("personal_sparring.service")
 
@@ -96,6 +97,7 @@ class ConversationService:
         settings: Settings,
         transcriber: Transcriber | None = None,
         synthesizer: Synthesizer | None = None,
+        voice_sender: VoiceSender | None = None,
     ) -> None:
         self.engine = engine
         self.runner = runner
@@ -103,6 +105,8 @@ class ConversationService:
         self.settings = settings
         self.transcriber = transcriber or UnavailableTranscriber()
         self.synthesizer = synthesizer or UnavailableSynthesizer()
+        # Set when the API sends spoken replies as Telegram voice notes itself.
+        self.voice_sender = voice_sender
         # Re-entrant: a voice turn holds its chat's lock from transcription to delivery.
         self._locks: defaultdict[int, threading.RLock] = defaultdict(threading.RLock)
         self._locks_guard = threading.Lock()
@@ -298,6 +302,10 @@ class ConversationService:
         # S3: a voice turn is answered with audio too. Synthesized before the echo is
         # prepended, so the echo is shown but never spoken.
         audio = self._speak(reply) if input_mode == "voice" else None
+        if audio is not None and self.voice_sender is not None:
+            # Voice note first (sent directly), then the text through n8n without audio.
+            self._send_voice_note(chat_id, audio, user_id=user_id)
+            audio = None
         if echo:
             # Only the outbound text carries the echo; the stored reply stays unchanged.
             reply = f"{echo}\n\n{reply}"
@@ -309,7 +317,7 @@ class ConversationService:
                 idempotency_key=f"reply:{update_id}",
                 buttons=buttons,
                 input_mode=input_mode,
-                audio_base64=audio,
+                audio_base64=base64.b64encode(audio).decode("ascii") if audio else None,
             ),
             user_id=user_id,
         )
@@ -329,10 +337,34 @@ class ConversationService:
             raise TimeoutError("synthesis timed out")
         return audio
 
-    def _speak(self, reply: str) -> str | None:
-        """Spoken reply as base64 MP3, or None (text-only) when there is nothing to say or
-        synthesis is disabled, unavailable, failing or too slow. Never raises; every outcome
-        is logged with sizes and timings only (no text, no audio)."""
+    def _send_voice_note(self, chat_id: int, audio: bytes, *, user_id: str | None) -> None:
+        """Never raises: if Telegram refuses the voice note, the text still goes out."""
+        assert self.voice_sender is not None
+        started = time.perf_counter()
+        outcome, error_type, reason = "ok", None, None
+        try:
+            self.voice_sender.send_voice(chat_id, audio)
+        except Exception as exc:  # noqa: BLE001 - delivery problem: degrade to text
+            outcome, error_type = "failed", type(exc).__name__
+            # VoiceSendError messages are built without the token (HTTP status or error
+            # type); any other message could embed private text and is not logged.
+            reason = str(exc) if isinstance(exc, VoiceSendError) else None
+        log_event(
+            logger,
+            "voice.delivery",
+            level=logging.INFO if outcome == "ok" else logging.WARNING,
+            user=hash_user_id(user_id) if user_id else None,
+            bytes=len(audio),
+            seconds=round(time.perf_counter() - started, 2),
+            outcome=outcome,
+            error_type=error_type,
+            reason=reason,
+        )
+
+    def _speak(self, reply: str) -> bytes | None:
+        """Spoken reply as audio bytes (MP3, or OGG/Opus for voice notes), or None (text-only)
+        when there is nothing to say or synthesis is disabled, unavailable, failing or too slow.
+        Never raises; every outcome is logged with sizes and timings only (no text, no audio)."""
         spoken, truncated = speakable_text(reply, max_chars=self.settings.tts_max_chars)
         started = time.perf_counter()
         audio = b""
@@ -365,7 +397,7 @@ class ConversationService:
             bytes=len(audio) if outcome == "ok" else 0,
             outcome=outcome,
         )
-        return base64.b64encode(audio).decode("ascii") if outcome == "ok" else None
+        return audio if outcome == "ok" else None
 
     def _deliver(self, message: OutboundMessage, *, user_id: str | None) -> None:
         try:

@@ -1,10 +1,11 @@
-"""Local text-to-speech with Piper (ONNX, CPU) and in-memory MP3 encoding with PyAV.
+"""Local text-to-speech with Piper (ONNX, CPU) and in-memory MP3/Opus encoding (PyAV).
 
 - The voice (`<voice_dir>/<voice>.onnx` + `.onnx.json`) loads lazily, or through `warm_up`
   at startup in a background thread, and is reused afterwards.
 - Syntheses are serialized: the target server has 2 cores, so two at once would only make
   both slower. Callers run this off the event loop.
-- Piper writes a WAV into memory; PyAV re-encodes it to MP3 (64 kbit/s), also in memory.
+- Piper writes a WAV into memory; PyAV re-encodes it, also in memory, to MP3 (64 kbit/s,
+  audio files) or OGG/Opus (32 kbit/s, 48 kHz mono: the format of Telegram voice notes).
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import threading
 import wave
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import av
 
@@ -25,6 +26,10 @@ from personal_sparring.tts.base import SynthesisError, SynthesisUnavailableError
 logger = logging.getLogger("personal_sparring.tts")
 
 MP3_BIT_RATE = 64000
+OPUS_BIT_RATE = 32000
+OPUS_RATE = 48000
+
+AudioFormat = Literal["mp3", "ogg_opus"]
 
 VoiceLoader = Callable[[Path], Any]
 
@@ -48,6 +53,30 @@ def wav_to_mp3(wav: bytes) -> bytes:
     return out_buffer.getvalue()
 
 
+def wav_to_ogg_opus(wav: bytes) -> bytes:
+    """Re-encode a WAV to OGG/Opus (48 kHz mono), the format of Telegram voice notes."""
+    try:
+        with av.open(io.BytesIO(wav), format="wav") as source:
+            out_buffer = io.BytesIO()
+            with av.open(out_buffer, "w", format="ogg") as target:
+                stream = target.add_stream("libopus", rate=OPUS_RATE)
+                stream.bit_rate = OPUS_BIT_RATE
+                stream.layout = "mono"
+                resampler = av.AudioResampler(format="s16", layout="mono", rate=OPUS_RATE)
+                for frame in source.decode(audio=0):
+                    for resampled in resampler.resample(frame):
+                        for packet in stream.encode(resampled):
+                            target.mux(packet)
+                for resampled in resampler.resample(None):
+                    for packet in stream.encode(resampled):
+                        target.mux(packet)
+                for packet in stream.encode(None):
+                    target.mux(packet)
+    except Exception as exc:  # noqa: BLE001 - malformed WAV or encoder failure
+        raise SynthesisError(f"opus encoding failed ({type(exc).__name__})") from None
+    return out_buffer.getvalue()
+
+
 def _load_piper_voice(path: Path) -> Any:
     from piper import PiperVoice  # heavy import (onnxruntime): only when voice is used
 
@@ -61,11 +90,13 @@ class PiperSynthesizer:
         voice_name: str,
         voice_dir: str,
         speaker_id: int | None = None,
+        audio_format: AudioFormat = "mp3",
         voice_loader: VoiceLoader | None = None,
     ) -> None:
         self.voice_name = voice_name
         self.voice_dir = voice_dir
         self.speaker_id = speaker_id
+        self.audio_format = audio_format
         self._loader = voice_loader or _load_piper_voice
         self._voice: Any = None
         self._lock = threading.Lock()
@@ -132,4 +163,5 @@ class PiperSynthesizer:
             except Exception as exc:  # noqa: BLE001 - inference errors
                 # Only the type: error messages could echo the text.
                 raise SynthesisError(f"synthesis failed ({type(exc).__name__})") from None
-        return wav_to_mp3(buffer.getvalue())
+        encode = wav_to_ogg_opus if self.audio_format == "ogg_opus" else wav_to_mp3
+        return encode(buffer.getvalue())

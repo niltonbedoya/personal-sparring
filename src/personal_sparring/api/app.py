@@ -44,6 +44,7 @@ from personal_sparring.stt.base import Transcriber
 from personal_sparring.stt.factory import build_transcriber
 from personal_sparring.tts.base import Synthesizer
 from personal_sparring.tts.factory import build_synthesizer
+from personal_sparring.voice_sender import TelegramVoiceSender, VoiceSender
 
 logger = logging.getLogger("personal_sparring.api")
 
@@ -81,6 +82,13 @@ def build_notifier(settings: Settings) -> Notifier:
     return DisabledNotifier()
 
 
+def build_voice_sender(settings: Settings) -> VoiceSender | None:
+    """Voice notes are sent by the API only when the bot token is configured."""
+    if settings.telegram_bot_token is None:
+        return None
+    return TelegramVoiceSender(token=settings.telegram_bot_token.get_secret_value())
+
+
 @dataclass
 class Container:
     settings: Settings
@@ -99,6 +107,7 @@ def create_app(
     checkpointer: str | None = None,
     transcriber: Transcriber | None = None,
     synthesizer: Synthesizer | None = None,
+    voice_sender: VoiceSender | None = None,
 ) -> FastAPI:
     configure_logging(settings.log_level)
     engine = make_engine(settings.database_url)
@@ -119,6 +128,7 @@ def create_app(
         settings=settings,
         transcriber=transcriber,
         synthesizer=synthesizer,
+        voice_sender=voice_sender or build_voice_sender(settings),
     )
     container = Container(settings, engine, llm, notifier, runner, service)
 
