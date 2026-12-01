@@ -8,6 +8,7 @@ Telegram ──► n8n (Telegram Trigger) ──► personal-sparring-api:8000/w
             ├─ voice note: n8n downloads it ──► /webhook/voice (multipart, local Whisper)
             └─ photo, sticker, file… ──► /webhook/unsupported (fixed reply, no LLM)
 personal-sparring-api ──► n8n /webhook/sparring-outbound ──► Telegram sendMessage
+                                       └─ reply to a voice note: sendAudio (MP3) first
 ```
 
 - The API listens on `127.0.0.1:${API_PORT:-8095}` on the host and on port 8000 inside Docker.
@@ -49,7 +50,11 @@ Create `apps/personal-sparring/.env` on the server (see [configuration.md](confi
    persists for the active (production) workflow.
 5. Messages carry either no buttons or exactly two (`Guardar` / `Descartar`), which the
    workflow renders as one fixed row.
-6. Activate the workflow. Telegram needs n8n to be reachable over public HTTPS.
+6. Replies to voice notes also carry `audio_base64` (MP3), `audio_mime` (`audio/mpeg`) and
+   `audio_filename`: **Has audio?** → **Audio to file** (Convert to File, base64 → binary) →
+   **Send audio** (Telegram `sendAudio`), then the text goes out as usual. Messages without
+   audio keep exactly the previous payload (no audio keys).
+7. Activate the workflow. Telegram needs n8n to be reachable over public HTTPS.
 
 ## Voice notes
 
@@ -81,6 +86,29 @@ Create `apps/personal-sparring/.env` on the server (see [configuration.md](confi
 - Any other message type (photo, sticker, document…) gets
   "Por ahora entiendo mensajes de texto y notas de voz." (**Forward unsupported to API**).
 
+## Spoken replies
+
+- When you send a voice note, the reply comes back as an **audio message (MP3) followed by
+  the full text**, so the structured blocks can be re-read. Text messages keep text-only
+  replies.
+- The voice is synthesized locally with Piper (`es_ES-davefx-medium`, Spanish), baked into the
+  image under `/opt/piper-voices` (~60 MB) and loaded in the background at startup. The text
+  never leaves the server for synthesis; nothing is stored. Syntheses run one at a time.
+- Before speaking, the reply is cleaned: emojis, Markdown markers (bold, headings, inline
+  code), bullet markers, links and code blocks are removed, each line becomes a sentence, and
+  the `🎙️ Te entendí: «…»` echo is shown in the text but never spoken.
+- Long replies are spoken up to `TTS_MAX_CHARS` (1500) at a sentence boundary, ending with
+  "El resto está en el mensaje de texto.".
+- If synthesis fails, the voice is missing or it takes longer than `TTS_TIMEOUT_SECONDS`, the
+  reply is sent as text only and a `tts.synthesis` log records the outcome (`failed`,
+  `unavailable`, `timeout`), sizes and timings only. Fixed notices (voice not understood, too
+  long, queue busy) are always text only.
+- Benchmark on the reference server: synthesis at ~13x real time and MP3 encoding in ~0.3 s,
+  so a 1-minute spoken reply is ready in about 5 s.
+- n8n's Telegram node has no `sendVoice`, so the reply is an audio file (with a player and a
+  "Respuesta" title) rather than a voice bubble. If the text step fails after the audio was
+  sent, the API retry may send the audio again.
+
 ### Known limits
 
 - A voice note in flight is lost if the container restarts mid-transcription: the audio is
@@ -93,11 +121,15 @@ Create `apps/personal-sparring/.env` on the server (see [configuration.md](confi
 
 ### Talking to the bot
 
-- **Record**: in the bot chat, hold the microphone button next to the text field; slide up to
-  lock it for longer notes and send when done.
-- **Android**: in the chat, ⋮ menu → *Add to home screen* for a one-tap shortcut to the bot.
-- **iPhone**: swipe right on the chat in the chat list → *Pin*, so it stays at the top.
-- Real-time voice calls are not possible with the Telegram Bot API.
+- **Record**: in the bot chat, hold the microphone button next to the text field and speak;
+  release to send. For longer notes, **slide up to lock** the recording and talk hands-free,
+  then tap send. The answer comes back spoken (audio) with the text below it.
+- **Android shortcut**: open the bot chat → ⋮ menu → *Añadir a la pantalla de inicio*
+  (*Add to home screen*). The icon opens the chat directly, ready to hold the mic.
+- **iPhone**: swipe right on the chat in the chat list → *Fijar* (*Pin*), so it stays at the
+  top.
+- Real-time voice calls are not possible with the Telegram Bot API: the conversation is a
+  sequence of voice notes and spoken replies.
 
 ## Exposing only n8n's webhooks to Telegram
 
