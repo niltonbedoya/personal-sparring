@@ -16,4 +16,6 @@ def build_synthesizer(settings: Settings) -> Synthesizer:
         voice_name=settings.piper_voice,
         voice_dir=settings.piper_voice_dir,
         speaker_id=settings.piper_speaker_id,
+        # Voice notes (sent by the API with the bot token) must be OGG/Opus.
+        audio_format="ogg_opus" if settings.telegram_bot_token else "mp3",
     )
