@@ -364,14 +364,16 @@ def test_audio_metadata_without_audio_is_dropped():
 def test_voice_turn_after_a_stalled_synthesis_skips_audio_without_waiting(
     settings, notifier, service_logs
 ):
-    quick = settings.model_copy(update={"tts_timeout_seconds": 0.05})
-    slow = FakeSynthesizer(delay=1.0)
+    # The timeout is long enough that a turn waiting on it is clearly distinguishable from
+    # one that skips audio at once, even on a slow CI runner.
+    quick = settings.model_copy(update={"tts_timeout_seconds": 1.0})
+    slow = FakeSynthesizer(delay=3.0)
     app = build(quick, synthesizer=slow, notifier=notifier)
     client = TestClient(app)
     post_voice(client, update_id=1)
     started = time.perf_counter()
     post_voice(client, update_id=2)
-    assert time.perf_counter() - started < 0.04
+    assert time.perf_counter() - started < 0.6
     assert [m.audio_base64 for m in notifier.sent] == [None, None]
     assert len(slow.texts) == 1
     outcomes = [r.fields["outcome"] for r in service_logs if r.getMessage() == "tts.synthesis"]
