@@ -55,26 +55,35 @@ InputMode = Literal["text", "voice"]
 _QUIET_TTS_OUTCOMES = {"ok", "disabled"}
 
 
-def _call_with_timeout(func: Callable[[str], bytes], text: str, timeout: float) -> bytes:
+class SynthesisBusyError(RuntimeError):
+    """A previous synthesis is still running (it timed out and cannot be interrupted)."""
+
+
+def _start_synthesis(
+    func: Callable[[str], bytes], text: str, timeout: float
+) -> tuple[threading.Thread, bytes]:
     """Run `func(text)` in a daemon thread; TimeoutError when it takes longer than `timeout`.
     A stalled synthesis keeps running in the background (it cannot be interrupted) but never
-    blocks the reply, and a daemon thread never blocks shutdown."""
+    blocks the reply, and a daemon thread never blocks shutdown. The worker is returned so the
+    caller can refuse new work while it is still alive."""
     result: dict[str, object] = {}
 
     def run() -> None:
         try:
             result["audio"] = func(text)
-        except BaseException as exc:  # noqa: BLE001 - re-raised in the caller's thread
+        except Exception as exc:  # noqa: BLE001 - re-raised in the caller's thread
             result["error"] = exc
+        except BaseException as exc:  # noqa: BLE001 - never let SystemExit/KeyboardInterrupt out
+            result["error"] = RuntimeError(f"synthesizer aborted: {type(exc).__name__}")
 
     worker = threading.Thread(target=run, name="tts-synthesis", daemon=True)
     worker.start()
     worker.join(timeout)
     if worker.is_alive():
-        raise TimeoutError("synthesis timed out")
+        return worker, b""
     if "error" in result:
         raise result["error"]  # type: ignore[misc]
-    return result["audio"]  # type: ignore[return-value]
+    return worker, result.get("audio", b"")  # type: ignore[return-value]
 
 
 class ConversationService:
@@ -99,6 +108,9 @@ class ConversationService:
         self._locks_guard = threading.Lock()
         self._voice_pending = 0
         self._voice_guard = threading.Lock()
+        # At most one synthesis at a time; a stalled one makes later turns text-only.
+        self._tts_guard = threading.Lock()
+        self._tts_worker: threading.Thread | None = None
 
     def _lock_for(self, chat_id: int) -> threading.RLock:
         with self._locks_guard:
@@ -302,6 +314,21 @@ class ConversationService:
             user_id=user_id,
         )
 
+    def _synthesize(self, spoken: str) -> bytes:
+        """Synthesize with `TTS_TIMEOUT_SECONDS`. Raises SynthesisBusyError without waiting
+        while an earlier synthesis is still running, so a stalled engine never stacks up
+        threads or delays later replies."""
+        with self._tts_guard:
+            if self._tts_worker is not None and self._tts_worker.is_alive():
+                raise SynthesisBusyError("previous synthesis still running")
+            worker, audio = _start_synthesis(
+                self.synthesizer.synthesize, spoken, self.settings.tts_timeout_seconds
+            )
+            self._tts_worker = worker
+        if worker.is_alive():
+            raise TimeoutError("synthesis timed out")
+        return audio
+
     def _speak(self, reply: str) -> str | None:
         """Spoken reply as base64 MP3, or None (text-only) when there is nothing to say or
         synthesis is disabled, unavailable, failing or too slow. Never raises; every outcome
@@ -314,13 +341,13 @@ class ConversationService:
             outcome = "empty"
         else:
             try:
-                audio = _call_with_timeout(
-                    self.synthesizer.synthesize, spoken, self.settings.tts_timeout_seconds
-                )
+                audio = self._synthesize(spoken)
             except SynthesisDisabledError:
                 outcome = "disabled"
             except SynthesisUnavailableError:
                 outcome = "unavailable"
+            except SynthesisBusyError:
+                outcome = "busy"
             except TimeoutError:
                 outcome = "timeout"
             except Exception:  # noqa: BLE001 - engine crash: fall back to text, never silent

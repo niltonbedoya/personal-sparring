@@ -359,3 +359,34 @@ def test_audio_metadata_without_audio_is_dropped():
         chat_id=1, text="x", idempotency_key="k", audio_mime="audio/mpeg", audio_filename="a.mp3"
     )
     assert (message.audio_mime, message.audio_filename) == (None, None)
+
+
+def test_voice_turn_after_a_stalled_synthesis_skips_audio_without_waiting(
+    settings, notifier, service_logs
+):
+    quick = settings.model_copy(update={"tts_timeout_seconds": 0.05})
+    slow = FakeSynthesizer(delay=1.0)
+    app = build(quick, synthesizer=slow, notifier=notifier)
+    client = TestClient(app)
+    post_voice(client, update_id=1)
+    started = time.perf_counter()
+    post_voice(client, update_id=2)
+    assert time.perf_counter() - started < 0.04
+    assert [m.audio_base64 for m in notifier.sent] == [None, None]
+    assert len(slow.texts) == 1
+    outcomes = [r.fields["outcome"] for r in service_logs if r.getMessage() == "tts.synthesis"]
+    assert outcomes == ["timeout", "busy"]
+    record = [r for r in service_logs if r.getMessage() == "tts.synthesis"][-1]
+    assert record.levelno == logging.WARNING
+
+
+def test_synthesizer_raising_base_exception_falls_back_to_text(settings, notifier, service_logs):
+    class Interrupting:
+        def synthesize(self, text: str) -> bytes:
+            raise KeyboardInterrupt
+
+    app = build(settings, synthesizer=Interrupting(), notifier=notifier)
+    post_voice(TestClient(app))
+    assert [m.audio_base64 for m in notifier.sent] == [None]
+    assert notifier.sent[0].text.endswith(REPLY)
+    assert tts_record(service_logs).fields["outcome"] == "failed"
