@@ -4,7 +4,9 @@
 
 ```
 Telegram ──► n8n (Telegram Trigger) ──► personal-sparring-api:8000/webhook/{telegram,callback}
-                                         │  200 immediately, turn processed in background
+            │                            │  200 immediately, turn processed in background
+            ├─ voice note: n8n downloads it ──► /webhook/voice (multipart, local Whisper)
+            └─ photo, sticker, file… ──► /webhook/unsupported (fixed reply, no LLM)
 personal-sparring-api ──► n8n /webhook/sparring-outbound ──► Telegram sendMessage
 ```
 
@@ -48,6 +50,34 @@ Create `apps/personal-sparring/.env` on the server (see [configuration.md](confi
 5. Messages carry either no buttons or exactly two (`Guardar` / `Descartar`), which the
    workflow renders as one fixed row.
 6. Activate the workflow. Telegram needs n8n to be reachable over public HTTPS.
+
+## Voice notes
+
+- n8n downloads the voice note with its Telegram credential (**Download voice**) and posts the
+  audio plus its metadata as `multipart/form-data` to `/webhook/voice`. The bot token stays in
+  n8n; the API never talks to Telegram.
+- The API transcribes it locally with faster-whisper (model baked into the image, CPU,
+  int8, Spanish, one transcription at a time) and runs the transcript through the same turn
+  as a text message. The reply starts with `🎙️ Te entendí: «…»` so you can check what was
+  understood.
+- The audio is never written to disk, the database or the logs; only the transcript is
+  stored, like a text message. Logs carry duration, size, transcription time and transcript
+  length only.
+- Notes longer than `VOICE_MAX_SECONDS` (5 min) or larger than `VOICE_MAX_BYTES` (10 MB) get a
+  short reply instead of being transcribed. An unintelligible note gets
+  "No pude entender el audio, ¿me lo repites o lo escribes?".
+- On the reference server (2 cores) the `small` model transcribes at roughly 2x real time
+  (a 1-minute note takes ~30 s). The model loads in the background at startup (~15 s).
+- Any other message type (photo, sticker, document…) gets
+  "Por ahora entiendo mensajes de texto y notas de voz." (**Forward unsupported to API**).
+
+### Talking to the bot
+
+- **Record**: in the bot chat, hold the microphone button next to the text field; slide up to
+  lock it for longer notes and send when done.
+- **Android**: in the chat, ⋮ menu → *Add to home screen* for a one-tap shortcut to the bot.
+- **iPhone**: swipe right on the chat in the chat list → *Pin*, so it stays at the top.
+- Real-time voice calls are not possible with the Telegram Bot API.
 
 ## Exposing only n8n's webhooks to Telegram
 

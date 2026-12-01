@@ -330,3 +330,28 @@ def front_changes_summary(applied: list[tuple[str, ActiveFront]]) -> str:
 
 # ------------------------------------------------------- input types (Phase 9, S2/S5)
 UNSUPPORTED_MESSAGE_REPLY = "Por ahora entiendo mensajes de texto y notas de voz."
+VOICE_NOT_UNDERSTOOD_REPLY = "No pude entender el audio, ¿me lo repites o lo escribes?"
+VOICE_UNAVAILABLE_REPLY = (
+    "🎙️ Las notas de voz no están disponibles ahora mismo. ¿Me lo escribes, por favor?"
+)
+VOICE_ECHO_MAX_CHARS = 200
+
+
+def voice_too_long_reply(max_seconds: int) -> str:
+    if max_seconds % 60 == 0:
+        minutes = max_seconds // 60
+        limit = f"{minutes} minuto" + ("" if minutes == 1 else "s")
+    else:
+        limit = f"{max_seconds} segundos"
+    return (
+        f"🎙️ La nota de voz es demasiado larga (máximo {limit}). "
+        "¿Me la mandas más corta o me lo escribes?"
+    )
+
+
+def voice_echo(transcript: str) -> str:
+    """Short echo of what was understood, prepended to the reply of a voice turn."""
+    excerpt = transcript[:VOICE_ECHO_MAX_CHARS]
+    if len(transcript) > VOICE_ECHO_MAX_CHARS:
+        excerpt = excerpt.rstrip() + "…"
+    return f"🎙️ Te entendí: «{excerpt}»"

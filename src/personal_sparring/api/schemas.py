@@ -32,6 +32,20 @@ class InboundCallback(BaseModel):
         return check_callback_bytes(value)
 
 
+class InboundVoice(BaseModel):
+    """Metadata of a Telegram voice note (multipart fields sent by n8n with the audio)."""
+
+    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
+
+    update_id: int
+    chat_id: int
+    duration: int = Field(ge=0)  # seconds, as reported by Telegram
+    mime_type: str = Field(default="audio/ogg", min_length=1, max_length=64)
+    message_id: int | None = None
+    date: int | None = None
+    from_name: str | None = Field(default=None, max_length=128)
+
+
 class InboundUnsupported(BaseModel):
     """A Telegram message that is neither text nor a voice note (photo, sticker, file…)."""
 

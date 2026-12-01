@@ -44,6 +44,8 @@ class OutboundMessage(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=200)
     # The n8n workflow renders exactly two inline buttons in a single row.
     buttons: list[Button] | None = Field(default=None, min_length=2, max_length=2)
+    # How the user wrote the message this answers ("voice" lets n8n reply with audio later).
+    input_mode: Literal["text", "voice"] = "text"
 
     @field_validator("text")
     @classmethod
