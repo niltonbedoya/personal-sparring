@@ -68,6 +68,12 @@ Create `apps/personal-sparring/.env` on the server (see [configuration.md](confi
   "No pude entender el audio, ¿me lo repites o lo escribes?".
 - On the reference server (2 cores) the `small` model transcribes at roughly 2x real time
   (a 1-minute note takes ~30 s). The model loads in the background at startup (~15 s).
+- The image is ~0.6–0.7 GB larger than before: faster-whisper, CTranslate2, PyAV and
+  onnxruntime, plus the `small` model (~470 MB) downloaded once at build time into
+  `/opt/whisper-models`. The first build after this change downloads the model; later builds
+  reuse the layer. To bake another model: `docker compose build --build-arg WHISPER_MODEL=base`
+  and set the same `WHISPER_MODEL` in `.env` (the container runs offline, so a model that was
+  not baked answers "voice not available"). The model takes ~0.5 GB of RAM once loaded.
 - Any other message type (photo, sticker, document…) gets
   "Por ahora entiendo mensajes de texto y notas de voz." (**Forward unsupported to API**).
 
