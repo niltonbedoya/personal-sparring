@@ -45,7 +45,7 @@ fi
 # tagged with the hash of Dockerfile.base without comments or blank lines, so code, README
 # and comment edits reuse it. A missing base is built only on explicit request: a 2 GB
 # download over the server's Wi-Fi once hung its network until a power cycle.
-BASE_TAG="personal-sparring-base:$(git show "$SHA:Dockerfile.base" | grep -Ev '^[[:space:]]*(#|$)'   | sha256sum | cut -c1-12)"
+BASE_TAG="personal-sparring-base:$(git show "$SHA:Dockerfile.base" | grep -Ev '^[[:space:]]*(#|$)'   | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -c1-12)"
 BASE_STATE="$(ssh "$DEPLOY_HOST" "docker image inspect '$BASE_TAG' >/dev/null 2>&1 && echo present || echo missing")"
 case "$BASE_STATE" in
   present) BUILD_BASE="" ;;

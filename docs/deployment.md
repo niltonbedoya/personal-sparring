@@ -242,6 +242,12 @@ anything** (exit 4) instead of downloading 2 GB. To build it, rerun with
 Broadcom's `wl` driver), that sustained download twice left the host without network until
 a power cycle.
 
+Each base revision is a separate tag of about 2 GB, and deploys do not delete old ones: after
+changing `Dockerfile.base`, remove the previous tag with `docker image rm
+personal-sparring-base:<old hash>`. The base also keeps its Debian and `uv` layers until
+`Dockerfile.base` changes, so OS security patches arrive only when the base is rebuilt
+(for example by bumping the Python image tag), not on every deploy.
+
 Both images are built with the classic builder (`DOCKER_BUILDKIT=0 docker build`), and the
 container is started with `docker compose up -d --no-build`. BuildKit does not reuse the
 classic layer cache.

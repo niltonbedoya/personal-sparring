@@ -4,8 +4,12 @@
 ARG BASE_IMAGE=personal-sparring-base:local
 FROM ${BASE_IMAGE}
 
-# Dependency changes since the base was built install here as a small delta.
-COPY pyproject.toml uv.lock README.md ./
+# Dependency changes since the base was built install here as a small delta, before the
+# code, so code-only deploys reuse this layer and download nothing.
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --no-install-project
+
+COPY README.md ./
 COPY src ./src
 COPY scripts ./scripts
 RUN uv sync --locked --no-dev

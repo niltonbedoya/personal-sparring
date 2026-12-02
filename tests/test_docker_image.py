@@ -49,8 +49,12 @@ def test_app_image_builds_from_the_base_and_downloads_no_models():
     assert "FROM python" not in DOCKERFILE
     assert "download_model" not in DOCKERFILE
     assert "piper.download_voices" not in DOCKERFILE
-    assert "COPY pyproject.toml uv.lock README.md ./" in DOCKERFILE
-    assert DOCKERFILE.index("COPY src ./src") < DOCKERFILE.index("RUN uv sync --locked --no-dev")
+    assert "COPY pyproject.toml uv.lock ./" in DOCKERFILE
+    assert "COPY README.md ./" in DOCKERFILE
+    assert DOCKERFILE.index("COPY src ./src") < DOCKERFILE.index("RUN uv sync --locked --no-dev\n")
+    # The dependency delta installs before the code, so code-only deploys reuse that layer.
+    delta = "RUN uv sync --locked --no-dev --no-install-project"
+    assert DOCKERFILE.index(delta) < DOCKERFILE.index("COPY src ./src")
 
 
 def test_runtime_is_offline_read_only_and_non_root():
