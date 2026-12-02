@@ -153,6 +153,7 @@ def test_unexpected_base_check_answer_stops_before_touching_the_server(tmp_path)
     assert "docker compose" not in commands
 
 
+@pytest.mark.skipif(shutil.which("sha256sum") is None, reason="the fake shasum wraps sha256sum")
 def test_base_tag_uses_shasum_where_sha256sum_is_missing(tmp_path):
     # macOS ships `shasum` but not `sha256sum`.
     tools = tmp_path / "tools"
