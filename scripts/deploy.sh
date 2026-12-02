@@ -10,6 +10,8 @@
 # Optional env:
 #   DEPLOY_DIR   remote dir, relative to the SSH home (default: apps/personal-sparring)
 #   API_PORT     host loopback port        (default: 8095)
+#   DEPLOY_BUILD_BASE=1  build the base image (dependencies + models, ~2 GB download) when
+#                the server does not have it yet; without it the deploy stops untouched.
 set -euo pipefail
 
 : "${DEPLOY_HOST:?set DEPLOY_HOST=user@host}"
@@ -39,6 +41,27 @@ if [[ "$CI_STATUS" != "success" ]]; then
   exit 1
 fi
 
+# The base image (Python, dependencies, Whisper model, Piper voice: ~2 GB to download) is
+# tagged with the hash of Dockerfile.base without comments or blank lines, so code, README
+# and comment edits reuse it. A missing base is built only on explicit request: a 2 GB
+# download over the server's Wi-Fi once hung its network until a power cycle.
+BASE_TAG="personal-sparring-base:$(git show "$SHA:Dockerfile.base" | grep -Ev '^[[:space:]]*(#|$)'   | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -c1-12)"
+BASE_STATE="$(ssh "$DEPLOY_HOST" "docker image inspect '$BASE_TAG' >/dev/null 2>&1 && echo present || echo missing")"
+case "$BASE_STATE" in
+  present) BUILD_BASE="" ;;
+  missing)
+    if [[ "${DEPLOY_BUILD_BASE:-}" != "1" ]]; then
+      echo "!! base image ${BASE_TAG} is missing on the server. Building it downloads ~2 GB"         "(dependencies, Whisper model, Piper voice): rerun with DEPLOY_BUILD_BASE=1,"         "ideally over a wired connection. Nothing was changed on the server." >&2
+      exit 4
+    fi
+    BUILD_BASE="DOCKER_BUILDKIT=0 docker build -f Dockerfile.base -t '$BASE_TAG' . && "
+    ;;
+  *)
+    echo "!! could not check the base image on the server (got: '${BASE_STATE}')" >&2
+    exit 1
+    ;;
+esac
+
 # Replace the code but keep .env and docker-compose.override.yml on the server.
 # Only wipe a directory that is new/empty or was created by a previous deploy (REVISION).
 ssh "$DEPLOY_HOST" "mkdir -p '$DEPLOY_DIR' && cd '$DEPLOY_DIR' && \
@@ -49,9 +72,9 @@ git archive --format=tar "$SHA" | ssh "$DEPLOY_HOST" "tar -x -C '$DEPLOY_DIR'"
 ssh "$DEPLOY_HOST" "cd '$DEPLOY_DIR' && echo '$SHA' > REVISION && test -f .env || { echo 'missing .env on server' >&2; exit 1; }"
 
 # Classic builder on purpose: BuildKit does not reuse the classic layer cache, so `compose up
-# --build` re-downloaded the Whisper model and Piper voice (~550 MB) on every deploy. Those
-# layers come before the code, so a code-only change reuses them and downloads nothing.
-ssh "$DEPLOY_HOST" "cd '$DEPLOY_DIR' && DOCKER_BUILDKIT=0 docker build -t personal-sparring:local . &&   API_PORT='$API_PORT' docker compose up -d --no-build --remove-orphans"
+# --build` re-downloaded the models on every deploy. The app image only adds the code on top
+# of the base, so a deploy downloads nothing unless the dependencies changed.
+ssh "$DEPLOY_HOST" "cd '$DEPLOY_DIR' && ${BUILD_BASE}  DOCKER_BUILDKIT=0 docker build --build-arg BASE_IMAGE='$BASE_TAG' -t personal-sparring:local . &&   API_PORT='$API_PORT' docker compose up -d --no-build --remove-orphans"
 
 echo "==> Waiting for health check"
 ssh "$DEPLOY_HOST" "for i in \$(seq 1 30); do \

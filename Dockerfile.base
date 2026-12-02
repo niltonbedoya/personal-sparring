@@ -1,0 +1,43 @@
+# Base image: Python, dependencies and the baked models (~2 GB to download).
+#
+# Built rarely and on purpose (scripts/deploy.sh tags it `personal-sparring-base:<hash of this
+# file>` and builds it only with DEPLOY_BUILD_BASE=1). The app image (Dockerfile) builds on top
+# of it, so code, README or small dependency changes never download the models again.
+#
+# Local build:  DOCKER_BUILDKIT=0 docker build -f Dockerfile.base -t personal-sparring-base:local .
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    LITELLM_LOCAL_MODEL_COST_MAP=True
+
+COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /bin/uv
+
+WORKDIR /app
+
+# Dependencies only: README.md is deliberately not an input of this image.
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --no-install-project
+
+# Bake the Whisper model: the runtime container is read-only and transcribes offline.
+# `small` adds ~470 MB.
+ARG WHISPER_MODEL=small
+ENV WHISPER_MODEL=${WHISPER_MODEL} \
+    WHISPER_MODEL_DIR=/opt/whisper-models
+RUN /app/.venv/bin/python -c "import os; from faster_whisper.utils import download_model; name = os.environ['WHISPER_MODEL']; download_model(name, output_dir=os.path.join(os.environ['WHISPER_MODEL_DIR'], name))" \
+    && rm -rf /root/.cache/huggingface \
+    && chmod -R a+rX "$WHISPER_MODEL_DIR"
+# Bake the Piper voice (spoken replies to voice notes, ~60 MB): `.onnx` + `.onnx.json`.
+ARG PIPER_VOICE=es_ES-davefx-medium
+ENV PIPER_VOICE=${PIPER_VOICE} \
+    PIPER_VOICE_DIR=/opt/piper-voices
+RUN mkdir -p "$PIPER_VOICE_DIR" \
+    && /app/.venv/bin/python -m piper.download_voices --data-dir "$PIPER_VOICE_DIR" "$PIPER_VOICE" \
+    && test -f "$PIPER_VOICE_DIR/$PIPER_VOICE.onnx" \
+    && test -f "$PIPER_VOICE_DIR/$PIPER_VOICE.onnx.json" \
+    && chmod -R a+rX "$PIPER_VOICE_DIR"
+# Never reach the Hugging Face Hub at runtime.
+ENV HF_HUB_OFFLINE=1

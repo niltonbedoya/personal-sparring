@@ -61,7 +61,7 @@ personal-sparring/
 ├── CLAUDE.md / AGENTS.md
 ├── pyproject.toml            # uv-managed, Python 3.12+
 ├── docs/configuration.md     # environment variables
-├── docker-compose.yml / Dockerfile
+├── docker-compose.yml / Dockerfile / Dockerfile.base
 ├── docs/
 │   ├── perfil_ejemplo.template.md        # versioned, agnostic profile template
 │   ├── n8n_telegram_workflow.example.json

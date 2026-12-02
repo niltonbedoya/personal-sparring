@@ -140,8 +140,9 @@ uv run pytest
 ```
 
 1. Create `.env` following [`docs/configuration.md`](docs/configuration.md).
-2. Run it: `docker compose up -d --build` (see [`docs/deployment.md`](docs/deployment.md) for n8n + Telegram).
-3. (Optional) Fill in [`docs/perfil_ejemplo.template.md`](docs/perfil_ejemplo.template.md), save it under `docs/private/` and import it:
+2. Build the base image once (dependencies and models, ~2 GB): `docker build -f Dockerfile.base -t personal-sparring-base:local .`
+3. Run it: `docker compose up -d --build` (see [`docs/deployment.md`](docs/deployment.md) for n8n + Telegram).
+4. (Optional) Fill in [`docs/perfil_ejemplo.template.md`](docs/perfil_ejemplo.template.md), save it under `docs/private/` and import it:
    ```powershell
    uv run python scripts/import_markdown_profile.py --file docs/private/my_profile.md --chat-id <your_chat_id>
    ```
