@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -39,33 +40,97 @@ def _stub(stub_dir: Path, name: str, body: str) -> None:
     stub.chmod(0o755)
 
 
-def test_deploy_builds_with_the_classic_builder_and_starts_without_rebuilding(tmp_path):
-    # BuildKit does not reuse the classic builder's cache, so `compose up --build` re-downloaded
-    # the Whisper model and Piper voice on every deploy (and hung the server's Wi-Fi driver).
+BASE_DOCKERFILE = "FROM python:3.12-slim\n"
+BASE_TAG = "personal-sparring-base:" + hashlib.sha256(BASE_DOCKERFILE.encode()).hexdigest()[:12]
+
+
+def run_deploy(
+    tmp_path,
+    *,
+    base_present: bool,
+    extra_env: dict[str, str] | None = None,
+    base_dockerfile: str = BASE_DOCKERFILE,
+):
+    """Run deploy.sh with stubbed ssh/git/gh; returns (result, remote commands)."""
     ssh_log = tmp_path / "ssh.log"
+    ssh_log.touch()
     stub_dir = tmp_path / "bin"
     stub_dir.mkdir()
-    _stub(stub_dir, "ssh", f'echo "$*" >> {ssh_log}; cat > /dev/null; exit 0')
+    answer = "present" if base_present else "missing"
+    _stub(
+        stub_dir,
+        "ssh",
+        f'echo "$*" >> {ssh_log}; cat > /dev/null; '
+        f'case "$*" in *"docker image inspect"*) echo {answer};; esac; exit 0',
+    )
     _stub(
         stub_dir,
         "git",
         'case "$1" in rev-parse) echo 0123456789abcdef0123456789abcdef01234567;; '
-        "archive) printf tar;; esac",
+        f"archive) printf tar;; show) printf '%s' '{base_dockerfile}';; esac",
     )
     _stub(stub_dir, "gh", "echo success")
     env = {**os.environ, "PATH": f"{stub_dir}:{os.environ['PATH']}"}
     env.update({"DEPLOY_HOST": "user@host", "DEPLOY_DIR": "apps/personal-sparring"})
+    env.pop("DEPLOY_BUILD_BASE", None)
+    env.update(extra_env or {})
     result = subprocess.run(
         ["bash", str(SCRIPT)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL
     )
+    return result, ssh_log.read_text()
+
+
+def test_deploy_builds_with_the_classic_builder_and_starts_without_rebuilding(tmp_path):
+    # BuildKit does not reuse the classic builder's cache, so `compose up --build` re-downloaded
+    # the Whisper model and Piper voice on every deploy (and hung the server's Wi-Fi driver).
+    result, commands = run_deploy(tmp_path, base_present=True)
     assert result.returncode == 0, result.stderr
-    commands = ssh_log.read_text()
-    assert "DOCKER_BUILDKIT=0 docker build -t personal-sparring:local ." in commands
     assert "docker compose up -d --no-build --remove-orphans" in commands
     assert "up -d --build" not in commands
     # Started only after a successful build of that exact image, in the same remote command.
     assert re.search(
-        r"docker build -t personal-sparring:local \. &&\s+"
+        r"DOCKER_BUILDKIT=0 docker build --build-arg BASE_IMAGE='?personal-sparring-base:"
+        r"[0-9a-f]{12}'? -t personal-sparring:local \. &&\s+"
         r"API_PORT=\S+ docker compose up -d --no-build",
         commands,
     )
+
+
+def test_deploy_reuses_the_base_image_tagged_with_the_hash_of_its_dockerfile(tmp_path):
+    result, commands = run_deploy(tmp_path, base_present=True)
+    assert result.returncode == 0, result.stderr
+    assert f"docker image inspect '{BASE_TAG}'" in commands
+    assert f"--build-arg BASE_IMAGE='{BASE_TAG}'" in commands
+    # The base (dependencies and models, ~2 GB to download) is not rebuilt.
+    assert "Dockerfile.base" not in commands
+
+
+def test_missing_base_stops_before_touching_the_server(tmp_path):
+    result, commands = run_deploy(tmp_path, base_present=False)
+    assert result.returncode == 4
+    assert BASE_TAG in result.stderr
+    assert "DEPLOY_BUILD_BASE=1" in result.stderr
+    assert "~2 GB" in result.stderr
+    # Only the read-only check reached the server: nothing wiped, built or restarted.
+    assert "rm -rf" not in commands
+    assert "docker build" not in commands
+    assert "docker compose" not in commands
+
+
+def test_missing_base_is_built_only_when_explicitly_requested(tmp_path):
+    result, commands = run_deploy(
+        tmp_path, base_present=False, extra_env={"DEPLOY_BUILD_BASE": "1"}
+    )
+    assert result.returncode == 0, result.stderr
+    assert re.search(
+        rf"DOCKER_BUILDKIT=0 docker build -f Dockerfile\.base -t '{re.escape(BASE_TAG)}' \. &&\s+"
+        r"DOCKER_BUILDKIT=0 docker build --build-arg BASE_IMAGE=",
+        commands,
+    )
+
+
+def test_comment_only_edits_of_the_base_dockerfile_keep_its_tag(tmp_path):
+    commented = "# Base image: explained differently now.\n" + BASE_DOCKERFILE + "\n  # indented\n"
+    result, commands = run_deploy(tmp_path, base_present=True, base_dockerfile=commented)
+    assert result.returncode == 0, result.stderr
+    assert f"--build-arg BASE_IMAGE='{BASE_TAG}'" in commands

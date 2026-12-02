@@ -227,13 +227,24 @@ The script refuses to deploy a commit whose CI run did not succeed, replaces the
 (keeping `.env` and `docker-compose.override.yml`), rebuilds the image, restarts the
 container and waits for `/health`.
 
-The image is built with the classic builder (`DOCKER_BUILDKIT=0 docker build`) and started
-with `docker compose up -d --no-build`. BuildKit does not reuse the classic layer cache, so
-`compose up --build` downloaded the Whisper model and Piper voice (~550 MB) again on every
-deploy. On the reference server (Wi-Fi with Broadcom's `wl` driver) that sustained download
-twice left the host without network until a power cycle. The model layers come before the
-code, so a code-only deploy downloads nothing. A wired connection is recommended for the
-server.
+The image comes in two parts:
+
+- **Base image** (`Dockerfile.base`): Python, the dependencies, the Whisper model and the
+  Piper voice, about 2 GB to download. The script tags it `personal-sparring-base:<hash>`,
+  where the hash covers `Dockerfile.base` without comments or blank lines. Code, README and
+  comment edits reuse it.
+- **App image** (`Dockerfile`): the code on top of the base. Dependency changes since the
+  base was built install here as a small delta.
+
+If the server has no base image for the current hash, the script stops **before touching
+anything** (exit 4) instead of downloading 2 GB. To build it, rerun with
+`DEPLOY_BUILD_BASE=1`, ideally over a wired connection. On the reference server (Wi-Fi with
+Broadcom's `wl` driver), that sustained download twice left the host without network until
+a power cycle.
+
+Both images are built with the classic builder (`DOCKER_BUILDKIT=0 docker build`), and the
+container is started with `docker compose up -d --no-build`. BuildKit does not reuse the
+classic layer cache.
 
 ## Importing a private profile into the container
 
